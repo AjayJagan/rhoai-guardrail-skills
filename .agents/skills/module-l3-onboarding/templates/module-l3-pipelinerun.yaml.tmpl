@@ -1,0 +1,270 @@
+# Render once in odh-konflux-central. Replace the TaskSpec placeholders with
+# reviewed shared implementations before pointing an ITS at this file.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: odh-module-l3-
+  labels:
+    pipelines.appstudio.openshift.io/type: test
+spec:
+  timeouts:
+    pipeline: "__PLACEHOLDER_PIPELINE_TIMEOUT__"
+    tasks: "__PLACEHOLDER_TASKS_TIMEOUT__"
+    finally: "__PLACEHOLDER_FINALLY_TIMEOUT__"
+  taskRunTemplate:
+    serviceAccountName: "__PLACEHOLDER_ITS_SERVICE_ACCOUNT__"
+  workspaces:
+    - name: source
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: "__PLACEHOLDER_SOURCE_WORKSPACE_SIZE__"
+    - name: test-reports
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: "__PLACEHOLDER_REPORT_WORKSPACE_SIZE__"
+  pipelineSpec:
+    params:
+      - name: SNAPSHOT
+        type: string
+      - name: module-component
+        type: string
+      - name: target-branch
+        type: string
+      - name: module-definition-path
+        type: string
+      - name: module-fixture-path
+        type: string
+        default: ""
+      - name: nudge-file
+        type: string
+      - name: shift-left-image
+        type: string
+        default: ""
+    workspaces:
+      - name: source
+      - name: test-reports
+    tasks:
+      - name: prepare
+        params:
+          - name: SNAPSHOT
+            value: $(params.SNAPSHOT)
+          - name: module-component
+            value: $(params.module-component)
+          - name: target-branch
+            value: $(params.target-branch)
+          - name: module-definition-path
+            value: $(params.module-definition-path)
+          - name: module-fixture-path
+            value: $(params.module-fixture-path)
+          - name: nudge-file
+            value: $(params.nudge-file)
+          - name: shift-left-image
+            value: $(params.shift-left-image)
+        workspaces:
+          - name: source
+            workspace: source
+        # Validate PR metadata and inputs. Output run-l3, operator-image and
+        # operator-image-key. Write repo/ and related-images.yaml to source.
+        taskSpec: __PLACEHOLDER_PREPARE_TASK_SPEC__
+      - name: provision-hcp
+        when: &eligible-pr
+          - input: $(tasks.prepare.results.run-l3)
+            operator: in
+            values: ["true"]
+        taskRef:
+          resolver: git
+          params:
+            - name: url
+              value: https://github.com/openshift/konflux-tasks
+            - name: revision
+              value: "9751a2028f2b3b88e4204d5c42de8eda4ebb466f"
+            - name: pathInRepo
+              value: tasks/provision-ephemeral-cluster/0.1/provision-ephemeral-cluster.yaml
+        params:
+          - name: ownerName
+            value: $(context.pipelineRun.name)
+          - name: ownerUid
+            value: $(context.pipelineRun.uid)
+          - name: workflow
+            value: hypershift-hostedcluster-workflow
+          - name: clusterProfile
+            value: "__PLACEHOLDER_HCP_CLUSTER_PROFILE__"
+          - name: releases
+            value: '__PLACEHOLDER_HCP_RELEASES_JSON__'
+          - name: timeout
+            value: "__PLACEHOLDER_HCP_TIMEOUT__"
+          - name: env
+            value: '__PLACEHOLDER_HCP_ENV_JSON__'
+      - name: deploy-module
+        when: *eligible-pr
+        params:
+          - &hcp-secret
+            name: credentials-secret
+            value: $(tasks.provision-hcp.results.secretRef)
+          - &module-definition
+            name: module-definition-path
+            value: $(params.module-definition-path)
+          - name: module-fixture-path
+            value: $(params.module-fixture-path)
+          - name: nudge-file
+            value: $(params.nudge-file)
+          - &operator-image
+            name: operator-image
+            value: $(tasks.prepare.results.operator-image)
+          - &operator-image-key
+            name: operator-image-key
+            value: $(tasks.prepare.results.operator-image-key)
+        workspaces:
+          - &source-workspace
+            name: source
+            workspace: source
+        # Use the approved Platform Tools image and the staged source/pins.
+        # Set up OpenShift namespace and pull access, deploy, and apply the fixture.
+        taskSpec: __PLACEHOLDER_DEPLOY_MODULE_TASK_SPEC__
+      - name: core-tck
+        runAfter: [deploy-module]
+        when: *eligible-pr
+        params:
+          - *hcp-secret
+          - *module-definition
+          - *operator-image
+          - *operator-image-key
+        workspaces:
+          - *source-workspace
+          - &report-workspace
+            name: test-reports
+            workspace: test-reports
+        taskSpec:
+          params:
+            - name: credentials-secret
+            - name: module-definition-path
+            - name: operator-image
+            - name: operator-image-key
+          volumes: &hcp-credentials
+            - name: hcp-credentials
+              secret:
+                secretName: $(params.credentials-secret)
+          workspaces:
+            - name: source
+              readOnly: true
+            - name: test-reports
+          steps:
+            - name: run-core-tck
+              image: "__PLACEHOLDER_PLATFORM_TOOLS_IMAGE_DIGEST__"
+              volumeMounts: &hcp-mount
+                - name: hcp-credentials
+                  mountPath: /hcp
+                  readOnly: true
+              env:
+                - &kubeconfig
+                  name: KUBECONFIG
+                  value: /hcp/kubeconfig
+                - name: MODULE_DEFINITION
+                  value: $(workspaces.source.path)/repo/$(params.module-definition-path)
+                - name: RELATED_IMAGES_FILE
+                  value: $(workspaces.source.path)/related-images.yaml
+                - name: OPERATOR_IMAGE
+                  value: $(params.operator-image)
+                - name: OPERATOR_IMAGE_KEY
+                  value: $(params.operator-image-key)
+                - name: REPORT_DIR
+                  value: $(workspaces.test-reports.path)/core-tck
+                - name: MODULE_NAMESPACE
+                  value: "__PLACEHOLDER_MODULE_NAMESPACE__"
+                - name: PLATFORM_VERSION
+                  value: "__PLACEHOLDER_ODH_PLATFORM_VERSION__"
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                test -s "$KUBECONFIG"
+                [[ "$OPERATOR_IMAGE_KEY" =~ ^RELATED_IMAGE_[A-Z0-9_]+$ ]]
+                mkdir -p "$REPORT_DIR/diagnostics"
+                export "$OPERATOR_IMAGE_KEY=$OPERATOR_IMAGE"
+                odh-platform-tools module test \
+                  --config "$MODULE_DEFINITION" \
+                  --related-images-file "$RELATED_IMAGES_FILE" \
+                  --namespace "$MODULE_NAMESPACE" \
+                  --expected-platform-version "$PLATFORM_VERSION" \
+                  --expected-platform-type OpenDataHub \
+                  --diagnostics-dir "$REPORT_DIR/diagnostics" \
+                  --junit-output "$REPORT_DIR/junit.xml" \
+                  --output json > "$REPORT_DIR/results.json"
+      - name: shift-left
+        runAfter: [core-tck]
+        when:
+          - input: $(tasks.prepare.results.run-l3)
+            operator: in
+            values: ["true"]
+          - input: $(params.shift-left-image)
+            operator: notin
+            values: [""]
+        params:
+          - *hcp-secret
+          - name: SNAPSHOT
+            value: $(params.SNAPSHOT)
+          - name: shift-left-image
+            value: $(params.shift-left-image)
+        workspaces:
+          - *report-workspace
+        taskSpec:
+          params:
+            - name: credentials-secret
+            - name: SNAPSHOT
+            - name: shift-left-image
+          volumes: *hcp-credentials
+          workspaces:
+            - name: test-reports
+          steps:
+            - name: run-shift-left
+              image: $(params.shift-left-image)
+              volumeMounts: *hcp-mount
+              env:
+                - *kubeconfig
+                - name: SNAPSHOT
+                  value: $(params.SNAPSHOT)
+                - name: ARTIFACT_DIR
+                  value: $(workspaces.test-reports.path)/shift-left
+    finally:
+      - name: collect-reclaim-and-report
+        when:
+          - input: $(tasks.provision-hcp.status)
+            operator: in
+            values: [Succeeded]
+        params:
+          - *hcp-secret
+          - name: claim
+            value: $(tasks.provision-hcp.results.testPlatformClusterClaimName)
+          - name: claim-namespace
+            value: $(tasks.provision-hcp.results.testPlatformClusterClaimNamespace)
+          - name: owner-uid
+            value: $(context.pipelineRun.uid)
+          - &snapshot
+            name: SNAPSHOT
+            value: $(params.SNAPSHOT)
+          - &pipeline-status
+            name: pipeline-status
+            value: $(tasks.status)
+        workspaces:
+          - *report-workspace
+        # Gather on failure before reclaiming the owned claim. Publish reports
+        # and invoke the shared PR comment StepAction after verified upload.
+        taskSpec: __PLACEHOLDER_COLLECT_RECLAIM_AND_REPORT_TASK_SPEC__
+      - name: report-without-hcp
+        when:
+          - input: $(tasks.provision-hcp.status)
+            operator: notin
+            values: [Succeeded]
+          - input: $(tasks.status)
+            operator: in
+            values: [Failed]
+        params:
+          - *snapshot
+          - *pipeline-status
+        # Use trusted PR metadata and report early failures without HCP results.
+        taskSpec: __PLACEHOLDER_REPORT_WITHOUT_HCP_TASK_SPEC__

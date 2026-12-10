@@ -1,0 +1,34 @@
+apiVersion: appstudio.redhat.com/v1beta2
+kind: IntegrationTestScenario
+metadata:
+  name: "__PLACEHOLDER_ITS_NAME__"
+  namespace: "__PLACEHOLDER_NAMESPACE__"
+  labels:
+    test.appstudio.openshift.io/optional: "true"
+spec:
+  application: "__PLACEHOLDER_APPLICATION__"
+  contexts:
+    - name: "component___PLACEHOLDER_COMPONENT__"
+  resolverRef:
+    resolver: git
+    resourceKind: pipelinerun
+    params:
+      - name: url
+        value: https://github.com/opendatahub-io/odh-konflux-central.git
+      - name: revision
+        value: "__PLACEHOLDER_PIPELINERUN_COMMIT__"
+      - name: pathInRepo
+        value: "__PLACEHOLDER_PIPELINERUN_PATH__"
+  params:
+    - name: module-component
+      value: "__PLACEHOLDER_COMPONENT__"
+    - name: target-branch
+      value: main
+    - name: module-definition-path
+      value: l3/module.yaml
+    - name: module-fixture-path
+      value: "__PLACEHOLDER_FIXTURE_PATH_OR_EMPTY__"
+    - name: nudge-file
+      value: release-nudge.yaml
+    - name: shift-left-image
+      value: "__PLACEHOLDER_SHIFT_LEFT_IMAGE_DIGEST_OR_EMPTY__"

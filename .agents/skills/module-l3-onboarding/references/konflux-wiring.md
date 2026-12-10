@@ -1,0 +1,64 @@
+# Konflux wiring
+
+Work in the selected ODH tenant path in `konflux-release-data`. For the ODH production tenant, look under `tenants-config/cluster/stone-prd-rh01/tenants/open-data-hub-tenant/`. Follow the checkout's Kustomization and use the version of the files it actually includes.
+
+## Repository access
+
+- **`konflux-release-data`** lives on internal Red Hat GitLab. Use the Red Hat VPN or an approved internal network and a direct clone of `git@gitlab.cee.redhat.com:releng/konflux-release-data.git`. Reuse a local checkout if present. Its README requires topic branches on the original project because fork CI lacks the project credentials. Check GitLab read access before editing and confirm topic-branch access when the user asks to publish.
+- **`odh-konflux-central`** needs a checkout for shared pipeline or GitOps mirror changes. Use the user's fork for a topic branch if they lack upstream write access. Check the central GitOps layout even when reusing the shared PipelineRun.
+
+If internal GitLab is unreachable, ask the user to connect to the VPN or confirm their GitLab access. Continue any independent Stage 1 work or shared pipeline review and report the GitOps changes as pending.
+
+## Nudge routes and file matching
+
+Add one entry under the existing tenant `NudgeConfig.spec.nudges` for each verified operand producer:
+
+```yaml
+- from:
+    component: <operand-component>
+  to:
+    component: <module-operator-component>
+```
+
+Both Components must exist in the same namespace. Check their build and distribution image repositories against the full pullspecs in the module's `release-nudge.yaml`. Check the target branch on the receiving Component and its build/nudge configuration. Duplicate routes are invalid. If the tenant still uses legacy `build-nudges-ref`, surface the separate migration dependency, since enabling `NudgeConfig` can affect the whole namespace.
+
+Give the target Component its own Renovate ConfigMap, or update its existing dedicated one. Add the annotation to the receiving Component:
+
+```yaml
+metadata:
+  annotations:
+    build.appstudio.openshift.io/nudge_renovate_config_map: <module-operator>-l3-nudging
+```
+
+Example data for the ConfigMap:
+
+```yaml
+data:
+  fileMatch: '^release-nudge\.yaml$'
+```
+
+Renovate matches repo-relative paths, including nested files. For a repo that keeps its existing digest file at `build/release-nudge.yaml`, use `'^build/release-nudge\.yaml$'` and pass that same path to the ITS. Keep the relevant inherited settings when adding a dedicated ConfigMap. If other nudges to this target rely on additional paths, preserve those behaviors and resolve conflicts before applying a narrower pattern. The reviewed diff should preserve existing Notebook, ODH operator, and bundle build routing and shared defaults. Keep automatic merging off for the pilot.
+
+## Integration test scenario
+
+Use [the ITS starter](../templates/its.yaml.tmpl) with a verified PipelineRun. Replace every `__PLACEHOLDER_…__` value with the actual namespace, application, Component, and resolver values. Map the input names to the shared pipeline revision that consumes them. Scope the ITS to `component_<module-operator-component>` and enforce the PR event and target branch in the pipeline before provisioning. Component context alone can also match pushes. Build and test resources remain under GitOps ownership.
+
+Start with an optional ITS for the pilot. Keep it out of active resources while required inputs remain unresolved. Set the `shift-left-image` parameter to the verified test image digest, or to `""` for a core-only pilot. Keep core-only pilots optional and report the missing shift-left coverage. After both suites and the full pilot pass, set `test.appstudio.openshift.io/optional: "false"` and require the resulting GitHub check on the actual target branch. Confirm on GitHub that failure in either suite blocks merge.
+
+## Sync the odh-konflux-central GitOps copies
+
+Compare the reviewed tenant changes with the matching resources under `odh-konflux-central/gitops/`.
+
+- Copy the module's routing changes to `gitops/nudge-config.yaml` on the branch that carries the tenant NudgeConfig mirror.
+- Update the affected Component in `gitops/opendatahub-ci-components.yaml` or `gitops/opendatahub-release-components.yaml`, according to which Component owns the target branch. Include the matching Renovate ConfigMap and annotation where central mirrors that wiring. Mirror the ITS in `gitops/opendatahub-integration-test-scenarios.yaml` where the scenario is tracked there.
+- If central has an existing mirror of the module's `release-nudge.yaml`, refresh it at its current path from the exact module revision being onboarded. The module repo owns the operand pins, and L3 reads them from the candidate module revision. Keep the digest-file copy and the tenant `NudgeConfig` route mirror distinct.
+- Follow any documented generation workflow for these copies. Compare the affected routes, Component fields, Renovate file match, and ITS parameters across the two repos before submitting.
+
+## Submission
+
+Follow each checkout's `README.md`. Finish the available validation and show the user the proposed repo, base branch, changes, and dependencies for each review. Ask once whether to publish the whole set. Keep the diffs local until the user explicitly approves publication.
+
+After approval, push the topic branches and open the module-operator PR, the `odh-konflux-central` companion PR, and the `konflux-release-data` MR for repositories with changes. Include the shared PipelineRun in the central PR when it is added or updated. Cross-link the reviews so the matching configuration and pinned PipelineRun revision can be verified together. Return the URLs and clearly identify any review that could not be opened. If release-data push access is missing, preserve the local diff and direct the user to `#wg-boring-builds` to tag Ajay Jaganathan or `@openshift-ai-devtestops-ic`. GitOps reviews and applies the tenant configuration.
+
+- [Konflux component nudges](https://konflux-ci.dev/docs/building/component-nudges/)
+- [Konflux custom integration tests](https://konflux-ci.dev/docs/testing/integration/creating/)
