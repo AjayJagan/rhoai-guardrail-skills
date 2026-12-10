@@ -22,13 +22,25 @@ spec:
   params:
     - name: module-component
       value: "__PLACEHOLDER_COMPONENT__"
+    - name: module-config-dir
+      value: "__PLACEHOLDER_MODULE_CONFIG_DIR__"
     - name: target-branch
       value: main
     - name: module-definition-path
-      value: l3/module.yaml
+      value: "__PLACEHOLDER_MODULE_CONFIG_DIR__/module.yaml"
     - name: module-fixture-path
-      value: "__PLACEHOLDER_FIXTURE_PATH_OR_EMPTY__"
+      value: "__PLACEHOLDER_MODULE_CONFIG_DIR__/instance.yaml"
+    - name: related-images-template-path
+      value: "__PLACEHOLDER_MODULE_CONFIG_DIR__/related-images.yaml"
+    - name: shift-left-fixture-path
+      value: ""
     - name: nudge-file
-      value: release-nudge.yaml
+      value: "__PLACEHOLDER_NUDGE_PATH__"
+    - name: module-namespace
+      value: "__PLACEHOLDER_MODULE_NAMESPACE__"
+    - name: platform-tools-image
+      value: "quay.io/stobin/odh-platform-tools:0.3.0"
+    - name: platform-version
+      value: "__PLACEHOLDER_ODH_PLATFORM_VERSION__"
     - name: shift-left-image
       value: "__PLACEHOLDER_SHIFT_LEFT_IMAGE_DIGEST_OR_EMPTY__"

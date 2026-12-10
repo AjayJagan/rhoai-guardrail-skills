@@ -34,6 +34,9 @@ spec:
         type: string
       - name: module-component
         type: string
+      - name: module-config-dir
+        type: string
+        default: "__PLACEHOLDER_MODULE_CONFIG_DIR__"
       - name: target-branch
         type: string
       - name: module-definition-path
@@ -41,7 +44,19 @@ spec:
       - name: module-fixture-path
         type: string
         default: ""
+      - name: related-images-template-path
+        type: string
+      - name: shift-left-fixture-path
+        type: string
+        default: ""
       - name: nudge-file
+        type: string
+      - name: module-namespace
+        type: string
+      - name: platform-tools-image
+        type: string
+        default: quay.io/stobin/odh-platform-tools:0.3.0
+      - name: platform-version
         type: string
       - name: shift-left-image
         type: string
@@ -56,21 +71,32 @@ spec:
             value: $(params.SNAPSHOT)
           - name: module-component
             value: $(params.module-component)
+          - name: module-config-dir
+            value: $(params.module-config-dir)
           - name: target-branch
             value: $(params.target-branch)
           - name: module-definition-path
             value: $(params.module-definition-path)
           - name: module-fixture-path
             value: $(params.module-fixture-path)
+          - name: related-images-template-path
+            value: $(params.related-images-template-path)
+          - name: shift-left-fixture-path
+            value: $(params.shift-left-fixture-path)
           - name: nudge-file
             value: $(params.nudge-file)
+          - name: module-namespace
+            value: $(params.module-namespace)
+          - name: platform-version
+            value: $(params.platform-version)
           - name: shift-left-image
             value: $(params.shift-left-image)
         workspaces:
           - name: source
             workspace: source
         # Validate PR metadata and inputs. Output run-l3, operator-image and
-        # operator-image-key. Write repo/ and related-images.yaml to source.
+        # operator-image-key. Write repo/ and the resolved related-images file
+        # inside the configured module directory in the source workspace.
         taskSpec: __PLACEHOLDER_PREPARE_TASK_SPEC__
       - name: provision-hcp
         when: &eligible-pr
@@ -110,10 +136,22 @@ spec:
           - &module-definition
             name: module-definition-path
             value: $(params.module-definition-path)
+          - name: module-config-dir
+            value: $(params.module-config-dir)
           - name: module-fixture-path
             value: $(params.module-fixture-path)
+          - name: related-images-template-path
+            value: $(params.related-images-template-path)
+          - name: shift-left-fixture-path
+            value: $(params.shift-left-fixture-path)
           - name: nudge-file
             value: $(params.nudge-file)
+          - name: module-namespace
+            value: $(params.module-namespace)
+          - name: platform-tools-image
+            value: $(params.platform-tools-image)
+          - name: platform-version
+            value: $(params.platform-version)
           - &operator-image
             name: operator-image
             value: $(tasks.prepare.results.operator-image)
@@ -133,8 +171,16 @@ spec:
         params:
           - *hcp-secret
           - *module-definition
+          - name: module-config-dir
+            value: $(params.module-config-dir)
           - *operator-image
           - *operator-image-key
+          - name: module-namespace
+            value: $(params.module-namespace)
+          - name: platform-tools-image
+            value: $(params.platform-tools-image)
+          - name: platform-version
+            value: $(params.platform-version)
         workspaces:
           - *source-workspace
           - &report-workspace
@@ -144,8 +190,12 @@ spec:
           params:
             - name: credentials-secret
             - name: module-definition-path
+            - name: module-config-dir
             - name: operator-image
             - name: operator-image-key
+            - name: module-namespace
+            - name: platform-tools-image
+            - name: platform-version
           volumes: &hcp-credentials
             - name: hcp-credentials
               secret:
@@ -156,7 +206,7 @@ spec:
             - name: test-reports
           steps:
             - name: run-core-tck
-              image: "__PLACEHOLDER_PLATFORM_TOOLS_IMAGE_DIGEST__"
+              image: $(params.platform-tools-image)
               volumeMounts: &hcp-mount
                 - name: hcp-credentials
                   mountPath: /hcp
@@ -165,10 +215,8 @@ spec:
                 - &kubeconfig
                   name: KUBECONFIG
                   value: /hcp/kubeconfig
-                - name: MODULE_DEFINITION
-                  value: $(workspaces.source.path)/repo/$(params.module-definition-path)
-                - name: RELATED_IMAGES_FILE
-                  value: $(workspaces.source.path)/related-images.yaml
+                - name: MODULE_CONFIG_DIR
+                  value: $(workspaces.source.path)/repo/$(params.module-config-dir)
                 - name: OPERATOR_IMAGE
                   value: $(params.operator-image)
                 - name: OPERATOR_IMAGE_KEY
@@ -176,9 +224,9 @@ spec:
                 - name: REPORT_DIR
                   value: $(workspaces.test-reports.path)/core-tck
                 - name: MODULE_NAMESPACE
-                  value: "__PLACEHOLDER_MODULE_NAMESPACE__"
+                  value: $(params.module-namespace)
                 - name: PLATFORM_VERSION
-                  value: "__PLACEHOLDER_ODH_PLATFORM_VERSION__"
+                  value: $(params.platform-version)
               script: |
                 #!/usr/bin/env bash
                 set -euo pipefail
@@ -187,8 +235,7 @@ spec:
                 mkdir -p "$REPORT_DIR/diagnostics"
                 export "$OPERATOR_IMAGE_KEY=$OPERATOR_IMAGE"
                 odh-platform-tools module test \
-                  --config "$MODULE_DEFINITION" \
-                  --related-images-file "$RELATED_IMAGES_FILE" \
+                  --config-dir "$MODULE_CONFIG_DIR" \
                   --namespace "$MODULE_NAMESPACE" \
                   --expected-platform-version "$PLATFORM_VERSION" \
                   --expected-platform-type OpenDataHub \
@@ -210,6 +257,10 @@ spec:
             value: $(params.SNAPSHOT)
           - name: shift-left-image
             value: $(params.shift-left-image)
+          - name: shift-left-fixture-path
+            value: $(params.shift-left-fixture-path)
+          - name: module-namespace
+            value: $(params.module-namespace)
         workspaces:
           - *report-workspace
         taskSpec:
@@ -217,6 +268,8 @@ spec:
             - name: credentials-secret
             - name: SNAPSHOT
             - name: shift-left-image
+            - name: shift-left-fixture-path
+            - name: module-namespace
           volumes: *hcp-credentials
           workspaces:
             - name: test-reports

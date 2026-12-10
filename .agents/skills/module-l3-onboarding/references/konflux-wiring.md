@@ -1,17 +1,55 @@
 # Konflux wiring
 
-Work in the selected ODH tenant path in `konflux-release-data`. For the ODH production tenant, look under `tenants-config/cluster/stone-prd-rh01/tenants/open-data-hub-tenant/`. Follow the checkout's Kustomization and use the version of the files it actually includes.
+Use this reference only after Platform Tools validation and an authorized
+runtime rehearsal have passed. It expands Step 4 of `SKILL.md` and describes
+how to prepare local changes; it does not authorize publishing them.
 
-## Repository access
+Keep all repository changes local until the user explicitly approves commits,
+pushes, merge requests, pull requests, or activation of a required ITS.
 
-- **`konflux-release-data`** lives on internal Red Hat GitLab. Use the Red Hat VPN or an approved internal network and a direct clone of `git@gitlab.cee.redhat.com:releng/konflux-release-data.git`. Reuse a local checkout if present. Its README requires topic branches on the original project because fork CI lacks the project credentials. Check GitLab read access before editing and confirm topic-branch access when the user asks to publish.
-- **`odh-konflux-central`** needs a checkout for shared pipeline or GitOps mirror changes. Use the user's fork for a topic branch if they lack upstream write access. Check the central GitOps layout even when reusing the shared PipelineRun.
+## Repositories and ownership
 
-If internal GitLab is unreachable, ask the user to connect to the VPN or confirm their GitLab access. Continue any independent Stage 1 work or shared pipeline review and report the GitOps changes as pending.
+The usual repositories are:
 
-## Nudge routes and file matching
+| Repository | Owns | Change type |
+|---|---|---|
+| Module operator repository | Definition, fixture, related-image contract, nudge values, optional test setup | Module PR |
+| `konflux-release-data` | Tenant Components, NudgeConfig, Renovate configuration, ITS registration where applicable | Internal MR |
+| `odh-konflux-central` | Shared PipelineRun, GitOps mirrors, reusable reporting and provisioning integration | Central PR |
 
-Add one entry under the existing tenant `NudgeConfig.spec.nudges` for each verified operand producer:
+Use the version of each repository that the target tenant's Kustomization
+actually includes. Do not edit a similarly named resource from an inactive
+overlay.
+
+If internal GitLab or another required repository is unavailable, stop that
+part of the workflow and report it as pending. Continue only with independent
+local validation.
+
+## Step 1 — Verify Components and branches
+
+Before editing Konflux resources, record:
+
+- receiving module-operator Component;
+- operand-producing Components;
+- tenant and namespace for every Component;
+- module source repository and target branch;
+- operand source repositories and branches;
+- build image repositories;
+- distribution image repositories;
+- expected image keys in `release-nudge.yaml`;
+- exact shared PipelineRun revision.
+
+Verify that each Component's build and distribution repositories match the
+complete pullspecs used by the module's nudge file. Do not infer a repository
+from a variable name or assume that the target branch is `main`.
+
+Stop when a Component, branch, repository, image key, or tenant cannot be
+matched to evidence in the checked-out configuration.
+
+## Step 2 — Configure nudge routes
+
+Add one route under the existing tenant `NudgeConfig.spec.nudges` for each
+verified operand producer:
 
 ```yaml
 - from:
@@ -20,9 +58,25 @@ Add one entry under the existing tenant `NudgeConfig.spec.nudges` for each verif
     component: <module-operator-component>
 ```
 
-Both Components must exist in the same namespace. Check their build and distribution image repositories against the full pullspecs in the module's `release-nudge.yaml`. Check the target branch on the receiving Component and its build/nudge configuration. Duplicate routes are invalid. If the tenant still uses legacy `build-nudges-ref`, surface the separate migration dependency, since enabling `NudgeConfig` can affect the whole namespace.
+Verify that:
 
-Give the target Component its own Renovate ConfigMap, or update its existing dedicated one. Add the annotation to the receiving Component:
+- both Components exist in the same intended tenant namespace;
+- the source Component produces the image used by the related-image key;
+- the receiving Component targets the module branch that contains the nudge
+  file;
+- duplicate routes do not already exist;
+- existing Notebook, ODH operator, bundle, and shared routing remain unchanged.
+
+If the tenant still uses legacy `build-nudges-ref`, record the migration as a
+separate dependency. Do not enable a new `NudgeConfig` model without reviewing
+its effect on the entire namespace.
+
+## Step 3 — Configure Renovate matching
+
+Give the receiving Component a dedicated Renovate ConfigMap, or update its
+existing dedicated ConfigMap without removing inherited behavior.
+
+Add or verify the Component annotation:
 
 ```yaml
 metadata:
@@ -30,35 +84,166 @@ metadata:
     build.appstudio.openshift.io/nudge_renovate_config_map: <module-operator>-l3-nudging
 ```
 
-Example data for the ConfigMap:
+Use a repository-relative exact file match:
 
 ```yaml
 data:
   fileMatch: '^release-nudge\.yaml$'
 ```
 
-Renovate matches repo-relative paths, including nested files. For a repo that keeps its existing digest file at `build/release-nudge.yaml`, use `'^build/release-nudge\.yaml$'` and pass that same path to the ITS. Keep the relevant inherited settings when adding a dedicated ConfigMap. If other nudges to this target rely on additional paths, preserve those behaviors and resolve conflicts before applying a narrower pattern. The reviewed diff should preserve existing Notebook, ODH operator, and bundle build routing and shared defaults. Keep automatic merging off for the pilot.
+If the repository stores the file elsewhere, match that exact path and pass the
+same path to the ITS. For example:
 
-## Integration test scenario
+```yaml
+data:
+  fileMatch: '^build/release-nudge\.yaml$'
+```
 
-Use [the ITS starter](../templates/its.yaml.tmpl) with a verified PipelineRun. Replace every `__PLACEHOLDER_…__` value with the actual namespace, application, Component, and resolver values. Map the input names to the shared pipeline revision that consumes them. Scope the ITS to `component_<module-operator-component>` and enforce the PR event and target branch in the pipeline before provisioning. Component context alone can also match pushes. Build and test resources remain under GitOps ownership.
+Check existing inherited settings before narrowing the match. Preserve other
+nudge behavior and keep automatic merging disabled for the pilot unless the
+user has explicitly approved a different policy.
 
-Start with an optional ITS for the pilot. Keep it out of active resources while required inputs remain unresolved. Set the `shift-left-image` parameter to the verified test image digest, or to `""` for a core-only pilot. Keep core-only pilots optional and report the missing shift-left coverage. After both suites and the full pilot pass, set `test.appstudio.openshift.io/optional: "false"` and require the resulting GitHub check on the actual target branch. Confirm on GitHub that failure in either suite blocks merge.
+## Step 4 — Configure the integration test scenario
 
-## Sync the odh-konflux-central GitOps copies
+Use the ITS template with a verified shared PipelineRun. Replace every
+placeholder with a confirmed value:
 
-Compare the reviewed tenant changes with the matching resources under `odh-konflux-central/gitops/`.
+- tenant and namespace;
+- receiving Component;
+- source repository and target branch;
+- shared PipelineRun name and revision;
+- module definition path;
+- optional module fixture path;
+- names-only related-image template path;
+- root nudge-file path;
+- optional operand fixture/setup path;
+- module namespace;
+- approved ODH platform version;
+- shift-left image, command, environment, and report path;
+- resolver and credential parameters.
 
-- Copy the module's routing changes to `gitops/nudge-config.yaml` on the branch that carries the tenant NudgeConfig mirror.
-- Update the affected Component in `gitops/opendatahub-ci-components.yaml` or `gitops/opendatahub-release-components.yaml`, according to which Component owns the target branch. Include the matching Renovate ConfigMap and annotation where central mirrors that wiring. Mirror the ITS in `gitops/opendatahub-integration-test-scenarios.yaml` where the scenario is tracked there.
-- If central has an existing mirror of the module's `release-nudge.yaml`, refresh it at its current path from the exact module revision being onboarded. The module repo owns the operand pins, and L3 reads them from the candidate module revision. Keep the digest-file copy and the tenant `NudgeConfig` route mirror distinct.
-- Follow any documented generation workflow for these copies. Compare the affected routes, Component fields, Renovate file match, and ITS parameters across the two repos before submitting.
+Map every ITS parameter to a parameter consumed by the selected PipelineRun.
+A parameter declared by the ITS but ignored by the PipelineRun is a wiring
+failure, not harmless configuration.
 
-## Submission
+Scope the ITS to the receiving Component and enforce the PR event and target
+branch in the pipeline before provisioning. Component context may also match
+pushes, so verify that behavior against the desired gate policy.
 
-Follow each checkout's `README.md`. Finish the available validation and show the user the proposed repo, base branch, changes, and dependencies for each review. Ask once whether to publish the whole set. Keep the diffs local until the user explicitly approves publication.
+Start with an optional ITS while inputs and runtime evidence are incomplete.
+Use a verified shift-left image and full contract when available. Set the
+shift-left image to empty only for an explicitly documented core-only pilot;
+keep that pilot optional and report the missing functional coverage.
 
-After approval, push the topic branches and open the module-operator PR, the `odh-konflux-central` companion PR, and the `konflux-release-data` MR for repositories with changes. Include the shared PipelineRun in the central PR when it is added or updated. Cross-link the reviews so the matching configuration and pinned PipelineRun revision can be verified together. Return the URLs and clearly identify any review that could not be opened. If release-data push access is missing, preserve the local diff and direct the user to `#wg-boring-builds` to tag Ajay Jaganathan or `@openshift-ai-devtestops-ic`. GitOps reviews and applies the tenant configuration.
+After both suites, artifact reporting, and cleanup pass on the pilot:
+
+```yaml
+metadata:
+  annotations:
+    test.appstudio.openshift.io/optional: "false"
+```
+
+Require the resulting GitHub check only after confirming on the actual target
+branch that failures in both core TCK and shift-left block the intended merge.
+
+## Step 5 — Synchronize central GitOps copies
+
+Compare the reviewed tenant resources with the matching resources under
+`odh-konflux-central/gitops/`.
+
+Mirror only the resources that the central repository owns:
+
+- nudge routes in `gitops/nudge-config.yaml`;
+- receiving Components in the appropriate CI or release component file;
+- matching Renovate ConfigMaps and Component annotations;
+- ITS resources in the central integration-test-scenario file;
+- the shared PipelineRun when it is added or updated.
+
+Keep these concepts distinct:
+
+- committed names-only `related-images.yaml`;
+- workspace-generated resolved image values;
+- module-owned `release-nudge.yaml`;
+- tenant `NudgeConfig` routes;
+- GitOps mirrors of those routes.
+
+If central already mirrors the module's nudge file, refresh it from the exact
+candidate module revision and preserve its current path. Follow any documented
+generation workflow instead of editing generated files by hand.
+
+Compare the affected Component fields, branch, image repositories, Renovate
+file match, ITS parameters, and PipelineRun revision across repositories before
+submission.
+
+## Local validation checklist
+
+Before asking to publish, validate locally as far as repository access permits:
+
+- YAML parses in every changed file;
+- Kustomize renders the affected tenant resources;
+- referenced Components, ConfigMaps, and PipelineRuns exist in the selected
+  repository revision;
+- nudge routes are unique and point to the intended Components;
+- Renovate `fileMatch` matches the actual nudge-file path;
+- ITS parameters exactly match the PipelineRun contract;
+- the PipelineRun passes Tekton admission validation;
+- all Platform Tools tasks use
+  `quay.io/stobin/odh-platform-tools:0.3.0`;
+- the module repository contains the reviewed definition and names-only image
+  contract;
+- the shift-left image and report contract are complete, or the ITS is
+  explicitly optional core-only;
+- the shared pipeline's cleanup and HCP ownership checks are present.
+
+Report validation that could not run because internal access, admission, or
+cluster credentials were unavailable. Do not convert an unavailable check into
+an assumption.
+
+## Publication checklist
+
+Show the user the proposed changes grouped by repository, including:
+
+- repository and base branch;
+- files changed;
+- source revisions and image digests;
+- validation commands and results;
+- unresolved dependencies;
+- whether the ITS remains optional;
+- whether any shared PipelineRun or GitOps resource changes are included.
+
+Ask once for explicit approval to publish the complete set. After approval,
+create topic branches, push changes, and open the module PR, central PR, and
+release-data MR as appropriate. Cross-link reviews so the module configuration,
+PipelineRun revision, and tenant wiring can be checked together.
+
+If push or MR access is missing, preserve the local changes and report exactly
+which repository could not be published. Do not abandon or silently discard the
+prepared diff.
+
+## Common configuration failures
+
+- Nudge source and target Components are in different tenant namespaces.
+- The target branch is not the branch assumed by the ITS.
+- Renovate matches a file path different from the path used by the pipeline.
+- The ITS passes parameters that the shared PipelineRun does not consume.
+- The PipelineRun revision differs between the ITS and the reviewed central PR.
+- The module's names-only related-image contract is confused with resolved
+  nudge values.
+- A core-only pilot is accidentally made required before shift-left coverage
+  exists.
+- A GitOps mirror is edited even though another repository owns generation.
+
+## Limitations and maintenance
+
+Konflux wiring can be statically validated, but it does not prove that the
+actual tenant admission, HCP provisioning, image pulls, nudge controller,
+Renovate update, or GitHub required check behaves correctly. A pilot run and
+post-merge observation are required before treating the gate as operational.
+
+Re-check this reference when tenant layout, Component APIs, NudgeConfig,
+Renovate annotations, ITS schema, or central GitOps generation changes.
 
 - [Konflux component nudges](https://konflux-ci.dev/docs/building/component-nudges/)
 - [Konflux custom integration tests](https://konflux-ci.dev/docs/testing/integration/creating/)
+- [Shared pipeline](shared-pipeline.md)
+- [Platform Tools verification](platform-tools.md)

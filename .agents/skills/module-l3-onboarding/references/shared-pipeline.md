@@ -1,48 +1,291 @@
 # Shared module L3 pipeline
 
-Publish one shared fresh-install PipelineRun under `integration-tests/template/` in `odh-konflux-central`. The [PipelineRun template](../templates/module-l3-pipelinerun.yaml.tmpl) embeds the task graph under `spec.pipelineSpec`, following the [Model Registry PoC](https://github.com/StevenTobin/model-registry-operator-bb/blob/fbb5f33ff3ca2def3fb309631df4363424495976/ci/boring-builds-poc/l3-pipelinerun.yaml). Each module's ITS in `konflux-release-data` uses the same pinned file with `resourceKind: pipelinerun` and supplies its own parameters. The module repo supplies its test inputs and image.
+Use this reference when preparing or reviewing the shared Konflux PipelineRun
+after the module has passed Platform Tools validation. It describes the generic
+pipeline contract; it does not define module-specific operands, routes, PVCs,
+or functional test selectors.
 
-### Render the shared PipelineRun once
+The shared PipelineRun should be published once under the ODH central pipeline
+repository. Each module ITS supplies its own verified paths, image inputs, and
+module-specific setup through parameters.
 
-Use an existing verified inline PipelineRun when available. Otherwise render the template once in `odh-konflux-central`. Set the approved service account, timeouts, workspace sizes, HCP settings, and Platform Tools runner. Use the same Platform Tools image, module namespace, and ODH platform version for deployment and the core TCK.
+Use this exact Platform Tools image in `prepare`, `deploy-module`, `core-tck`,
+and any other task that invokes the CLI:
 
-Replace the four TaskSpec placeholders with inline mappings. Declare the Task parameters and workspaces that the template passes.
+```text
+quay.io/stobin/odh-platform-tools:0.3.0
+```
 
-- **`prepare`**. Verify the event, target branch, candidate repo, Component and image. Set `run-l3` to `"true"` for an eligible PR and `"false"` for skipped events. Check out the exact candidate revision at `repo/` in the source workspace, validate the module paths and digest inputs, and write the generated `related-images.yaml` beside it. Return the verified candidate `operator-image` and the module definition's `operator-image-key`.
-- **`deploy-module`**. Use the staged source and related-image pins, verified candidate operator image, and HCP credentials to lint, deploy, and prepare the module fixture. Keep the fixture available for both test tasks.
-- **`collect-reclaim-and-report` and `report-without-hcp`**. Adapt the two finalizers from the [reporting PoC](https://github.com/AjayJagan/model-registry-operator/blob/c4f8b5779f1f2a50559fd006d7ab7ba78f880c69/ci/boring-builds-poc/l3-pipelinerun.yaml#L336-L585). Use the shared OCI publisher and `share-status-on-pull-request` StepAction. Use trusted PR metadata for the early-failure path so it can report failures in preparation. See [Share L3 status and diagnostics](#share-l3-status-and-diagnostics).
+## Pipeline ownership and scope
 
-The template includes HCP provisioning, the core TCK command, and a separate shift-left task that invokes the supplied image's entrypoint. The shift-left entrypoint creates `ARTIFACT_DIR` and writes JUnit there. Complete the placeholders, then verify the rendered file with a Konflux pilot before pointing an active ITS at it.
+The shared pipeline owns:
 
-## Inputs
+- Snapshot and candidate-revision verification;
+- Platform Tools lint and deployment;
+- HCP provisioning and claim ownership;
+- generic module TCK execution;
+- standard report and diagnostic collection;
+- ordered module and HCP cleanup.
 
-Konflux supplies `SNAPSHOT`. Define a small parameter contract for the target Component and branch, module definition path, optional instance path, digest-file path, and `shift-left-image` (a digest-pinned pullspec, empty for a core-only pilot). The ITS starter uses these names. Verify the chosen shared revision declares and reads them. Keep HCP profile, runner image, registry credentials, and artifact handling in shared trusted configuration. Use the module repository and source revision from the candidate Snapshot entry, checking them against the configured Component.
+The module repository owns:
 
-Use the exact Platform Tools definition, fixture, and related-image contract verified in Stage 1. Each PR supplies its own candidate revision and digests through the same input paths.
+- `module.yaml` and `instance.yaml`;
+- the names-only `related-images.yaml` contract;
+- `release-nudge.yaml` values at the candidate revision;
+- optional operand fixtures and setup;
+- shift-left image, command, environment, credentials, and report contract;
+- module-specific operand cleanup.
 
-## Task sequence
+The shared pipeline must not infer module behavior from resource names or from
+the Model Registry example.
 
-1. **Resolve inputs before HCP.** Confirm the triggering Component, PR event, target branch, source repo, and expected image repository using Konflux metadata. Select the candidate operator by digest from its Snapshot entry. Check out the exact Git revision that built it. Read the module definition, manifests, fixture, and `release-nudge.yaml` from that revision. Use trusted pipeline logic to validate expected related-image keys and generate the workspace `relatedImages` input. Keep it derived from the single operand digest map.
-2. **Provision and deploy.** Reuse the ODH Konflux HCP task. Prepare the namespace and approved pull access. Run `odh-platform-tools module lint` and `module deploy --wait` with the Snapshot operator digest and the derived operand pins. Apply the module fixture when needed and keep it available through both suites.
-3. **`core-tck`.** Run `odh-platform-tools module test` against the installed module and write its JUnit report. This task runs on every eligible PR and checks the shared baseline, including deployment fidelity, expected images, and readiness. For a fixture managed by the pipeline, use TCK existing-instance mode so the fixture remains available.
-4. **`shift-left`.** Define this task separately with `runAfter: [core-tck]` and a `when` guard that runs it only when `shift-left-image` is non-empty. Use the same HCP cluster and run the module's functional test image with `KUBECONFIG`, `SNAPSHOT` as JSON, and `ARTIFACT_DIR`. Verify any module-specific invocation or fixtures and collect this suite's JUnit separately. A configured image that fails to pull or run fails the check. If the image is intentionally empty, report core-only coverage and keep the ITS optional. Full L3 requires both tasks to pass.
-5. **Collect and report.** Preserve the failing status. Collect reports and failure diagnostics, including standard OpenShift must-gather when HCP is reachable, before reclaiming the cluster. Verify claim ownership against the current PipelineRun UID. Keep collection and reclamation ordered since sibling Tekton `finally` tasks can run concurrently. Use the existing ODH artifact publishing and shared `pull-request-comment` StepActions for private artifacts and JUnit summaries. Pass a real artifact reference after upload. Reporter credentials belong in trusted reporting tasks only.
+## Task and parameter contract
 
-## Share L3 status and diagnostics
+The ITS and shared PipelineRun must use the same parameter names and paths.
+Verify the mapping before publishing either resource.
 
-Konflux reports the L3 check on the module PR. For a failed run, use the PoC's `share-status-on-pull-request` pattern to add a diagnostic comment with the run status, available JUnit results, and a private OCI artifact reference. Use trusted PR metadata for the repository, PR number, and revision, and verify that the current PR head still matches before commenting. Keep the comment and artifact credentials in reporting tasks. [PoC publish and comment steps](https://github.com/AjayJagan/model-registry-operator/blob/c4f8b5779f1f2a50559fd006d7ab7ba78f880c69/ci/boring-builds-poc/l3-pipelinerun.yaml#L476-L556)
+| Task | Main inputs | Required outputs or checks | Failure behavior |
+|---|---|---|---|
+| `prepare` | Snapshot, Component, target branch, source revision, config paths | Exact candidate checkout, image map, related-image coverage, verified operator image | Stop before HCP provisioning |
+| `deploy-module` | Definition, nudge file, related-image contract, operator image, pull secret, optional `instance.yaml` | Running controller, handshake ConfigMap, and module instance when supplied | Preserve failure and enter cleanup/reporting |
+| `core-tck` | Running module and the deployed instance, approved platform version | Generic TCK JUnit and diagnostics without owning instance cleanup | Shift-left must not run unless the base TCK passes |
+| `shift-left` | Live module instance created by deploy, operand state, kubeconfig, test image, command, credentials | Functional-test JUnit at the configured path | Fail the check if configured image or report is missing |
+| `collect-and-reclaim` | Reports, diagnostics, current PipelineRun UID, HCP claim | Published artifacts, ordered cleanup, owned claim reclaimed | Never reclaim an unowned claim |
+| `report-without-hcp` | Trusted PR metadata and preparation status | Failure status and available preparation diagnostics | Must not require kubeconfig or cluster state |
 
-- **HCP available.** Capture OpenShift must-gather and module diagnostics before reclaiming the cluster. Share the two JUnit files through the report workspace and include both available reports in the artifact. The PoC passes one TCK JUnit file to the StepAction. For a combined comment summary, generate one JUnit input containing both suites.
-- **HCP unavailable.** Use a separate reporting path that can publish the failure status without kubeconfig or a cluster claim. [PoC reporting without HCP](https://github.com/AjayJagan/model-registry-operator/blob/c4f8b5779f1f2a50559fd006d7ab7ba78f880c69/ci/boring-builds-poc/l3-pipelinerun.yaml#L557-L585)
-- **Comment prerequisites.** Invoke the shared StepAction only for eligible failures with a working commenter credential and a successfully published artifact. The pinned action honors the explicit skip marker. Keep the Konflux check as the source of the pass or fail status when publishing or commenting is unavailable. [Pinned StepAction](https://github.com/red-hat-data-services/rhoai-konflux-tasks/blob/8c8b6a39f792dcc43a63d8c6594855a161614515/stepactions/pull-request-comment/0.1/pull-request-comment.yaml#L99-L123)
+Keep HCP profile, service account, registry credentials, artifact handling, and
+reporting credentials in trusted shared configuration. Do not pass secrets as
+ordinary module parameters.
 
-## Model Registry shift-left example
+## Pipeline graph
 
-The Model Registry PoC runs the core TCK with the Platform Tools image and runs functional tests in a separate task with the published `quay.io/opendatahub/model-registry-testops` image pinned by digest. Reuse that test image for Model Registry onboarding after verifying the pin and invocation. The PoC prepares a sample registry with PostgreSQL, discovers the registry route, and invokes `poetry run pytest --e2e` with an explicit test selection and JUnit output. Adapt the runner to write its reports to `ARTIFACT_DIR`. Other modules can follow the pattern of publishing their own functional test image and supplying its command and fixtures. [Image parameter](https://github.com/StevenTobin/model-registry-operator-bb/blob/fbb5f33ff3ca2def3fb309631df4363424495976/ci/boring-builds-poc/l3-pipelinerun.yaml#L21-L23) · [Fixture and test invocation](https://github.com/StevenTobin/model-registry-operator-bb/blob/fbb5f33ff3ca2def3fb309631df4363424495976/ci/boring-builds-poc/l3-pipelinerun.yaml#L325-L424)
+The dependency order must be explicit. Tekton `finally` tasks can run in
+parallel, so dependent cleanup must be in one ordered task or connected with
+explicit `runAfter` relationships.
 
-## Prerequisites and references
+```mermaid
+flowchart TD
+    A[Prepare and lint] --> B[Provision HCP]
+    B --> C[Deploy module and optional instance]
+    C --> D[Existing-instance core TCK]
+    D --> E[Wait for Ready and set up operands]
+    E --> F[Shift-left]
+    F --> G[Collect reports and diagnostics]
+    G --> H[Delete operands and generated data]
+    H --> I[Module undeploy deletes instance]
+    I --> J[Reclaim HCP]
+```
 
-- Use a shared, approved image pinned by digest that exposes `module deploy`, the TCK runner, and JUnit output. Verify the command contract in that image. The PoC uses a fork-based tools build, so its successful runs alone do not establish production availability. [Platform Tools TCK CLI work](https://github.com/lburgazzoli/odh-platform-tools/pull/1)
-- Reuse HCP provisioning and reporting from the [ODH PR template](https://github.com/opendatahub-io/odh-konflux-central/blob/main/integration-tests/template/pr-its-pipelinerun.yaml) and the [AI Gateway artifact and comment flow](https://github.com/opendatahub-io/odh-konflux-central/blob/main/integration-tests/ai-gateway-payload-processing/pr-group-testing-pipeline.yaml#L294). The L3 install target is the module operator with its operands.
-- The teammate's [outer Konflux PipelineRun](https://gitlab.cee.redhat.com/stobin/tekton_poc/-/blob/824e1b59f6689b717dd84dc331fa4d91e5f24af5/konflux/l3-pipelinerun.yaml) and [inner TCK Task](https://gitlab.cee.redhat.com/stobin/tekton_poc/-/blob/824e1b59f6689b717dd84dc331fa4d91e5f24af5/konflux/module-tck-task.yaml) show the Snapshot checks, HCP credential handoff, and owned claim cleanup. Adapt them once in ODH Central. Verify actual image-pull wiring, since the outer prototype declares an `image-pull-secret` parameter without using it. Use shared image-input generation, keep the module alive for the functional suite, and connect artifact publication before enabling the gate.
-- Use the [Model Registry PoC harness](https://github.com/AjayJagan/model-registry-operator/tree/190e9fb05ea6072ff09ee1c268243f1fb5e1a585/ci/module-tck) to understand the module inputs and lint/deploy/test sequence. Its exit trap tears down the module. In the shared pipeline, cleanup must wait for module-owned tests and failure diagnostics.
+If shift-left is intentionally absent, the pipeline may stop after the
+base TCK and its reporting/cleanup. The ITS must remain optional and report
+that functional coverage is missing.
+
+## Step 1 — Prepare the candidate
+
+`prepare` must:
+
+1. Verify the event, target branch, receiving Component, source repository, and
+   Snapshot entry.
+2. Check out the exact revision represented by the candidate image.
+3. Verify the module definition, `instance.yaml`, related-image contract,
+   nudge path, optional operand fixture, and shift-left configuration exist at
+   that revision.
+4. Run:
+
+   ```bash
+   odh-platform-tools module lint \
+     --config-dir <config-dir> \
+     --nudge-file <repo-root>/release-nudge.yaml \
+     --related-images-file <config-dir>/related-images.yaml
+   ```
+
+5. Confirm the candidate operator image is digest-pinned and matches the image
+   token in the definition.
+6. Use `quay.io/stobin/odh-platform-tools:0.3.0` for all Platform Tools
+   invocations.
+
+The committed `related-images.yaml` remains names-only. If a later task needs
+resolved values, create a workspace-only file from the same nudge map and
+record that it is derived state.
+
+Stop before HCP provisioning when Component, branch, source revision, image
+repository, image digest, or configuration paths do not agree.
+
+## Step 2 — Provision and deploy
+
+Reuse the approved ODH HCP provisioning task. Before deployment, verify:
+
+- the kubeconfig belongs to the current HCP claim;
+- the namespace is available and intended for this run;
+- the pull secret can access the operator and operand images;
+- the Platform Tools image is `quay.io/stobin/odh-platform-tools:0.3.0`;
+- the ODH platform version is an approved parameter, not the OpenShift release;
+- the module definition and nudge files come from the candidate revision.
+
+Run deployment with the candidate operator image and raw nudge values:
+
+```bash
+odh-platform-tools module deploy \
+  --config-dir <config-dir> \
+  --nudge-file <repo-root>/release-nudge.yaml \
+  --platform-version <approved-version> \
+  --wait
+```
+
+Platform Tools resolves related-image names to nudge values and places them on
+the rendered Deployment as related-image environment variables. When
+`instance.yaml` is supplied through `--config-dir` or `--instance`, deploy also
+applies the module CR after the controller package. If no instance is supplied,
+deploy retains controller-only behavior.
+
+If the module installs a child operator but does not create the application
+operand, keep operand setup as a separate task. Do not claim deployment success
+until the controller, handshake ConfigMap, and supplied module instance have
+been verified.
+
+## Step 3 — Run the generic core TCK
+
+Run the generic TCK against the instance created by deploy and write a JUnit
+report. Use the definition path explicitly so `module test` does not discover
+`instance.yaml` and switch to test-owned mode:
+
+```bash
+odh-platform-tools module test \
+  --config <config-dir>/module.yaml \
+  --expected-platform-version <approved-version> \
+  --junit-output <report-dir>/core-tck.xml
+```
+
+This is existing-instance mode. The TCK checks deployment fidelity, expected
+image bindings, platform version, readiness, and fixture behavior without
+creating or deleting the module CR. The base TCK must pass before the pipeline
+starts the shift-left phase; the same deployed instance remains available to
+shift-left. If deploy was intentionally run without an instance, use
+`module test --instance <instance.yaml>` instead for a temporary self-cleaning
+TCK fixture.
+
+The task must fail when:
+
+- the operator image cannot be pulled or does not match the candidate digest;
+- the module does not become Ready within the configured bound;
+- expected related-image environment variables are absent or incorrect;
+- the expected platform version is not observed;
+- the JUnit report cannot be written.
+
+## Step 4 — Run the optional shift-left test
+
+Define `shift-left` separately with `runAfter: [core-tck]` and a `when` guard
+that runs it only when `shift-left-image` is configured. Verify that the
+instance created by deploy is Ready before invoking the shift-left image. The
+task uses that same live instance; it does not create a second module CR.
+
+Before activation, verify the image's:
+
+- exact digest and supported architecture;
+- entrypoint and required command;
+- `KUBECONFIG` handling;
+- namespace and environment variables;
+- credentials and pull secrets;
+- expected module and operand fixtures;
+- external object storage, OCI registry, Route, or internet dependencies;
+- JUnit path and report filename.
+
+The shift-left task must use the same HCP cluster and preserve the module
+fixture when the test expects an existing installation. Apply and wait for any
+operand fixture before invoking the image. Fail the task if a configured image
+cannot be pulled, the command fails, or the configured JUnit file is absent.
+
+Do not assume the image entrypoint is portable. A published test image may
+expect a full product installation rather than only the selected module.
+
+## Step 5 — Collect reports and reclaim resources
+
+Preserve the first meaningful failure status while collecting:
+
+- core TCK JUnit;
+- shift-left JUnit, when configured;
+- module diagnostics;
+- OpenShift must-gather when HCP is reachable;
+- preparation and validation logs;
+- the private artifact reference after upload.
+
+Cleanup must follow ownership and dependency order:
+
+| Resource | Created by | Cleanup owner | Order |
+|---|---|---|---:|
+| Operand CRs and test data | Module-specific setup | Module pipeline task | 1 |
+| Generated PVCs | Operand operator | Module pipeline task | 2 |
+| Module instance | Platform Tools deploy with `instance.yaml` | `module undeploy` | 3 |
+| Module Deployment and handshake resources | Platform Tools | `module undeploy` | 4 |
+| HCP claim | Provisioning task | Reclamation task | 5 |
+
+Use bounded waits for module and operand finalizers. Remove a finalizer only
+from a test-owned object and only after the bounded wait has expired. Verify
+HCP claim ownership against the current PipelineRun UID before reclamation.
+Never reclaim a claim that cannot be proven to belong to this run.
+
+The early-failure reporting path must not require HCP or kubeconfig. Use trusted
+PR metadata and report the preparation failure without attempting cluster
+cleanup that was never started.
+
+## Reporting and status sharing
+
+Use the reviewed shared OCI publisher and `share-status-on-pull-request`
+StepAction. Keep reporter credentials in trusted reporting tasks. Verify that
+the current PR head still matches before posting a comment.
+
+Publish reports before HCP reclamation. If both suites run, either publish both
+JUnit files separately or create a combined input explicitly; do not silently
+pass one report as if it represented both suites.
+
+The Konflux check remains the source of truth when artifact publication or
+commenting is unavailable.
+
+## Model Registry example
+
+The Model Registry PoC demonstrates one possible shape: a module installs a
+child operator, the child operator does not automatically create an application
+operand, and the pipeline creates a separate operand fixture before running a
+functional image.
+
+Reuse only the lifecycle pattern. Do not copy its resource names, namespaces,
+Routes, PVCs, test exclusions, or service assumptions. For another module,
+verify whether the module creates its operand, what fixture it requires, and
+which resources it owns during cleanup.
+
+## Validation checklist
+
+Before enabling an ITS, verify:
+
+- the rendered PipelineRun passes Tekton admission;
+- every placeholder is resolved;
+- all ITS parameters map to consumed PipelineRun parameters;
+- `quay.io/stobin/odh-platform-tools:0.3.0` is used consistently;
+- image-pull secrets are actually mounted or passed to every required task;
+- the candidate revision and image digest are checked against the Snapshot;
+- core TCK uses the intended fixture lifecycle;
+- shift-left uses the intended existing-instance lifecycle;
+- report files are checked for existence;
+- cleanup is ordered and bounded;
+- HCP reclamation verifies claim ownership;
+- the early-failure path works without HCP.
+
+## Limitations
+
+A rendered PipelineRun does not prove that task images, StepActions, HCP
+profiles, credentials, or external services are available. Static Tekton
+validation does not prove image-pull-secret wiring or finalizer cleanup. Run a
+pilot on an authorized disposable HCP cluster before making the ITS required.
+
+## Maintenance and references
+
+Keep the shared PipelineRun generic and update it once for reusable behavior.
+Module-specific differences belong in ITS parameters or repository-owned setup
+steps. Re-check this reference whenever the shared task names, Platform Tools
+CLI, HCP provisioning contract, or reporting StepActions change.
+
+- [Platform Tools verification](platform-tools.md)
+- [Konflux wiring](konflux-wiring.md)
+- [ODH PR ITS template](https://github.com/opendatahub-io/odh-konflux-central/blob/main/integration-tests/template/pr-its-pipelinerun.yaml)
+- [Model Registry PoC pipeline](https://github.com/StevenTobin/model-registry-operator-bb/blob/fbb5f33ff3ca2def3fb309631df4363424495976/ci/boring-builds-poc/l3-pipelinerun.yaml)
+- [Konflux component nudges](https://konflux-ci.dev/docs/building/component-nudges/)

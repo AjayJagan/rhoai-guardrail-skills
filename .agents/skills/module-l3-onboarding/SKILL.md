@@ -1,38 +1,287 @@
 ---
 name: module-l3-onboarding
-description: Use when onboarding an OpenDataHub module operator to Konflux L3 PR gating. Scaffold operand digest pins, module test inputs, nudge routes, and an IntegrationTestScenario for the shared HCP pipeline.
+description: Use when onboarding an OpenDataHub module operator to Konflux L3 PR gating. Discover and validate Platform Tools inputs, rehearse the module and optional shift-left suite, and prepare—but do not publish—Tekton, ITS, nudge, and GitOps changes without explicit approval.
+user-invocable: true
 ---
 
-# Onboard an ODH module to L3
+# ODH module L3 onboarding
 
-Take a module-operator repository URL or checkout. Assume new L3 wiring and default the gate to all module-operator PRs targeting `main`, including nudge PRs. Limit L3 to the module operator and its operands on a disposable OpenShift HCP cluster.
+Onboard one module-operator repository to the shared Konflux L3 PR gate. The
+workflow is deliberately staged: first discover and validate local inputs, then
+optionally rehearse on an authorized disposable cluster, and only then prepare
+Konflux/GitOps activation.
 
-## Stage 1 — Scaffold and verify Platform Tools inputs
+## Hard limits
 
-Read [Platform Tools verification](references/platform-tools.md). Identify the module's install source and API from its deployment docs, chart or overlay, and CRDs. Corroborate the module identity and related-image keys in `opendatahub-operator/internal/controller/modules/<module>/handler.go` and its references at a relevant revision. Fetch the file directly, reuse a checkout, or clone into a temporary directory. Ask only for unresolved inputs, such as the primary CRD, a fixture sample, or the install format for a greenfield operator.
+- **Local changes by default.** Do not commit, push, open PRs/MRs, edit shared
+  GitOps repositories, or activate a required ITS without explicit approval.
+- **Stage 1 is offline unless requested otherwise.** Static discovery, file
+  generation, rendering, schema validation, image-source validation, and
+  `module lint` do not prove runtime behavior.
+- **Do not guess.** Stop and ask when the module GVK, singleton name, controller
+  image key, Component, target branch, platform version, config directory,
+  image digest, shift-left command, credentials, or cleanup owner is unresolved.
+- **No unsafe cluster work.** Run runtime rehearsal only on a user-authorized
+  disposable OpenShift or HCP cluster. If that authorization is unavailable,
+  stop and request it before installation or cleanup.
+- **Use the standard tooling image.** Every Platform Tools invocation uses
+  `quay.io/stobin/odh-platform-tools:0.3.0`. Operator, operand, and shift-left
+  images remain explicit, verified inputs and must not use unreviewed mutable
+  references.
+- **Cleanup is part of the test.** A functional pass with incomplete operand,
+  PVC, module, CRD, or HCP-claim cleanup is not a passing onboarding rehearsal.
 
-Use the following paths for new files. Reference a canonical input in place when it already fulfills the contract.
+## Operating modes
 
-- **`release-nudge.yaml`**. Write a root-level mapping from operand related-image keys to verified image references pinned by digest. Use these pins for the standalone TCK rehearsal, then configure Konflux to maintain them in Stage 2. Supply the module operator candidate digest separately.
-- **`l3/module.yaml`**. Generate and lint a `PlatformModuleDefinition` with Platform Tools. Verify the primary API, controller, release-handshake ConfigMap, and related-image bindings against the actual install.
-- **`l3/instance.yaml`**. For modules that need a fixture, use a sample with the same GVK and name as the definition and validate its required fields against the CRD.
-- **Shift-left test image**. Look for the module’s existing runnable test image and reuse it by digest. Confirm its command, fixtures, and inputs. If you cannot find an image, ask the module owner for the published image and how to run it. If no image is available, configure a core-only pilot and include this warning in the final skill output and the description of any onboarding PR that carries the changes. **Core TCK only. Full L3 is pending a runnable shift-left image.** Point the module owner to the [Model Registry example](references/shared-pipeline.md#model-registry-shift-left-example).
+Ask which mode the user wants when it is not clear:
 
-Complete this stage with a passing standalone install and TCK run on an authorized disposable cluster. Use Kind when it supports the selected module install and fixture. Use OpenShift when the module needs OpenShift-specific behavior to reconcile. Record the cluster type, exact inputs and images, rollout, JUnit result, and cleanup. If a compatible cluster or runner is unavailable, finish offline validation and report runtime verification as pending. Prepare Stage 2 drafts in that state only when requested.
+| Mode | Scope | Stop point |
+|---|---|---|
+| `discovery` | Repository and parent-handler inspection only | Identity/input report |
+| `stage1` | Generate files and run offline validation | Local diffs and validation evidence |
+| `stage1-rehearsal` | Stage 1 plus authorized disposable-cluster install/TCK/shift-left | Runtime result and cleanup evidence |
+| `stage2` | Rehearsal plus Konflux/ITS/nudge/GitOps preparation | Local activation diffs; publishing still needs approval |
 
-## Stage 2 — Wire Tekton and nudging
+If the user asks for “Stage 1”, use `stage1` and stop before cluster mutation and
+Stage 2 wiring.
 
-Check [repository access](references/konflux-wiring.md#repository-access) before editing either shared repo. Ask for VPN or write access only when the checks show it is needed.
+## Required inputs
 
-1. Match the verified operand pullspecs to their producing Konflux Components and release mappings. Identify the receiving module operator Component that builds the intended PR branch. A release or stable-branch Component may not produce the PR Snapshot for `main`.
-2. **`odh-konflux-central`** owns the shared module L3 PipelineRun and its tasks. Read [Shared pipeline](references/shared-pipeline.md) to resolve its input contract and trusted revision or render the inline PipelineRun template once. Define two separate Tekton tasks, `core-tck` followed by `shift-left`, on the same HCP cluster. Always include both tasks and skip `shift-left` when its image is intentionally empty.
-3. **`konflux-release-data`** owns the ITS and nudge routing. Read [Konflux wiring](references/konflux-wiring.md) before editing. Add routes to the existing `NudgeConfig`, scope Renovate's file match to the target Component, and add the ITS pointing to the shared PipelineRun.
+Collect these before writing files:
 
-4. **Sync `odh-konflux-central` GitOps copies.** Mirror the module's nudge routing, Component changes, and matching ITS and Renovate configuration where central tracks them. Refresh any existing central `release-nudge.yaml` copy from the module revision. Prepare a companion central PR for the mirror changes even when the shared PipelineRun is reused. Follow [central GitOps and submission](references/konflux-wiring.md#sync-the-odh-konflux-central-gitops-copies).
+- module-operator repository and revision/branch;
+- receiving Konflux Component and target branch;
+- user-confirmed configuration directory for generated tooling files;
+- module namespace and expected ODH platform version;
+- parent ODH handler path and revision, when available;
+- module fixture or evidence that the platform creates it;
+- root nudge-file path, normally `release-nudge.yaml`;
+- shift-left image, digest, command, environment, fixtures, external services,
+  and JUnit output contract, if one exists;
+- authorized disposable cluster and pull credentials for `rehearsal`/`full`.
 
-### Validate and activate
+If no existing layout exists, propose `l3/`, but wait for confirmation. The
+confirmed directory normally contains:
 
-- Validate the rendered GitOps manifests and resolver inputs. Confirm the nudge target path and pipeline input path agree. Keep drafts with unresolved required images or pipeline references out of active GitOps resources. An optional core-only pilot can use an intentionally empty `shift-left-image`.
-- Prepare local diffs by default. For an authorized live pilot, verify the same check on a regular PR and a nudge PR, confirm the new operand digest is exercised, and verify that push builds skip HCP. Exercise a failed suite and confirm the check fails, diagnostics are collected when the cluster is reachable, and the HCP claim is reclaimed.
-- Once both suites and the pilot pass, make the ITS non-optional and configure the exact L3 check as required for the target branch when authorized. Verify a failed check blocks merge. Use the approved review process for pushes and GitOps activation.
-- Present the module identity, operand-to-Component mapping, changes per repository, validation evidence, and any remaining prerequisites. At the end, ask once for approval to publish the complete set of onboarding PRs and the release-data MR. After an explicit yes, follow the [submission steps](references/konflux-wiring.md#submission) and return the review links.
+```text
+<config-dir>/module.yaml
+<config-dir>/instance.yaml              # when the module fixture is needed
+<config-dir>/related-images.yaml        # names only
+<repo-root>/release-nudge.yaml          # automatically maintained values
+```
+
+A module-specific operand fixture may live under `<config-dir>/`, but it is not
+the generic module `instance.yaml`.
+
+## Workflow
+
+### Step 0 — Inventory and establish scope
+
+Inspect repository rules, deployment docs, charts/overlays, CRDs, CI, test
+images, release inputs, and the parent ODH handler. Use the Platform Tools
+reference to cross-check its registration under
+`opendatahub-operator/internal/controller/modules`. Record this table before
+generating anything:
+
+| Field | Evidence |
+|---|---|
+| Module GVK and singleton name | |
+| Controller Deployment/container/init container | |
+| Controller image key | |
+| Operand related-image keys | |
+| Handshake ConfigMap name/read path | |
+| Application/module namespace | |
+| Operand/instance namespace | |
+| Module fixture ownership | |
+| Shift-left command and report path | |
+| Cleanup owner and order | |
+
+### Step 1 — Generate the Platform Tools inputs
+
+Discover the primary CRD, controller Deployment/container, init-container name,
+parent-handler image keys, and chart/Kustomize resource names before generating
+the final definition.
+
+Create `<config-dir>/related-images.yaml` before generation:
+
+1. Start with the canonical `RELATED_IMAGE_*` operand keys from the parent ODH
+   handler and confirm them against the rendered controller Deployment.
+2. Remove duplicates and decide explicitly how optional/product-specific keys
+   are handled.
+3. Keep the controller image key out when the candidate controller image is
+   supplied separately from the Snapshot; otherwise include it only when the
+   module contract and nudge source explicitly own it.
+4. Write names only—never values—in this file:
+
+   ```yaml
+   relatedImages:
+     - name: RELATED_IMAGE_EXAMPLE
+     - name: RELATED_IMAGE_OTHER
+   ```
+
+5. Parse the file and verify the names are nonempty and unique. If the handler,
+   rendered manifests, and release data disagree, stop and ask rather than
+   choosing a list that merely makes generation pass.
+
+If a bootstrap render is needed to discover the keys, write it to scratch and
+do not treat it as the authored definition.
+
+Use this Platform Tools runner for generation, linting, deployment, and TCK
+execution:
+
+```text
+quay.io/stobin/odh-platform-tools:0.3.0
+```
+
+Generate the final definition from the real Helm/Kustomize source after the
+names-only related-image file exists:
+
+```bash
+odh-platform-tools module generate <install-source> \
+  --init-container <verified-init-container-name> \
+  --related-images-file <config-dir>/related-images.yaml \
+  --output <config-dir>/module.yaml
+```
+
+For charts whose default resource names differ from the parent operator's
+contract, also pass the verified chart values needed to match those names.
+For example, a chart with an unwanted `odh-` prefix may require an explicit
+`--values namePrefix=` override.
+
+Create a names-only related-image file from the template. Keep the root
+`release-nudge.yaml` separate and do not overwrite the names-only file with
+resolved values.
+
+Create or validate the module fixture as exactly one cluster-scoped object with
+the same GVK and name as `module.yaml`. If the module installs a child operator
+but does not create the operand, define a separate operand fixture/setup and
+its cleanup policy.
+
+Review the generated definition before continuing:
+
+- the definition name matches the controller's handshake ConfigMap naming/read
+  path;
+- the controller image is a whole `{{RELATED_IMAGE_...}}` token when the
+  candidate operator image is supplied separately;
+- related-image names match the parent handler after intentional optional or
+  product-specific exclusions are documented;
+- the platform version is an approved input, not an inferred cluster value;
+- generated `spec.deploy.imageValues` are understood as fallbacks, not a
+  replacement for nudge-driven values.
+
+### Step 2 — Offline validation
+
+Run related-image coverage and definition lint before any cluster work:
+
+```bash
+odh-platform-tools module lint \
+  --config-dir <config-dir> \
+  --nudge-file <repo-root>/release-nudge.yaml \
+  --related-images-file <config-dir>/related-images.yaml
+```
+
+This verifies every human-maintained related-image name has a nonempty nudge
+entry. Extra nudge entries are allowed. If only one image file is supplied, the
+tooling reports that image checking was skipped; an active L3 gate must supply
+both files.
+
+Record:
+
+- exact source revision;
+- exact Platform Tools image;
+- module definition and fixture paths;
+- related-image and nudge paths;
+- controller/operand image provenance and pullability;
+- lint/render/YAML/schema results;
+- unresolved inputs.
+
+Stop here for `stage1`. Report runtime validation as pending rather than
+claiming the module works on-cluster.
+
+### Step 3 — Authorized runtime rehearsal
+
+Only continue when the user has authorized a disposable cluster.
+
+Use this sequence when `instance.yaml` is present:
+
+```text
+authorize → lint → deploy with instance → existing-instance base TCK
+→ wait/verify Ready → shift-left → collect reports
+→ clean up operands/data → undeploy
+```
+
+Deploy creates the module instance and simulates the platform deployment. Run
+the base TCK without its `--instance` flag so it checks the deployed instance
+without deleting it; the same instance remains available to shift-left. If no
+instance file is supplied, deploy retains controller-only behavior and
+`module test --instance` remains available for a temporary TCK-owned fixture.
+See the references for the exact path-selection rules.
+
+For a shift-left image, verify before invocation:
+
+- exact digest and entrypoint/command;
+- `KUBECONFIG` and namespace variables;
+- credentials and pull secrets;
+- whether the image installs anything or expects an existing fixture;
+- external services such as S3, OCI registries, or internet TLS;
+- report directory and JUnit filename.
+
+### Step 4 — Prepare Konflux activation
+
+Only after Stage 1 and runtime rehearsal pass:
+
+1. Validate Snapshot source repository, revision, branch, Component, and
+   candidate operator image digest.
+2. Add/verify nudge routes and exact Renovate `fileMatch` for the confirmed
+   nudge path.
+3. Render the shared PipelineRun with separate `deploy-module`, `core-tck`, and
+   `shift-left` tasks.
+4. Ensure deploy installs the controller package and applies `instance.yaml`
+   when supplied, the core TCK checks that existing instance without owning its
+   lifecycle, and cleanup runs operand/module teardown before HCP reclamation.
+5. Configure the shift-left image, command, fixture, credentials, and JUnit
+   contract.
+6. Validate the PipelineRun with Tekton admission and render the ITS with exact
+   paths and parameter names.
+7. Keep the ITS optional until both suites, artifact reporting, and cleanup pass.
+
+Do not edit or publish shared GitOps resources without explicit approval.
+
+## Common pitfalls and reference routing
+
+Read only the references justified by the current mode:
+
+- [Platform Tools verification](references/platform-tools.md) — Stage 1 inputs,
+  nudge coverage, and rehearsal commands.
+- [Shared pipeline](references/shared-pipeline.md) — task graph, artifacts,
+  cleanup ordering, and child-operator/operand examples.
+- [Konflux wiring](references/konflux-wiring.md) — Components, nudges, ITS, and
+  GitOps submission.
+
+Common pitfalls include:
+
+- child operators that do not create application operands;
+- fixture-owning TCK cleanup deleting the module CR before shift-left;
+- retained PVCs causing immutable-spec failures on fixed-name reruns;
+- finalizers blocking cleanup after the child controller is gone;
+- test images assuming a full product installation or external services;
+- mutable or architecture-specific image digests being mistaken for index
+  digests;
+- parent-handler image keys differing from generated definition keys;
+- root nudge files being confused with names-only related-image templates.
+
+The Model Registry material in [references/shared-pipeline.md](references/shared-pipeline.md) is an example of these pitfalls, not a required module architecture.
+
+## Final report
+
+Return a concise report containing:
+
+- selected mode and user-confirmed config directory;
+- module identity and evidence sources;
+- generated files and exact commands run;
+- image/component provenance and selected runner image;
+- offline/runtime results and JUnit locations;
+- cleanup/reclamation evidence;
+- unresolved inputs and the exact next decision required.
+
+Never claim a pipeline or runtime test passed from static YAML validation alone.
