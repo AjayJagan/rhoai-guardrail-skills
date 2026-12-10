@@ -1,4 +1,4 @@
-# Render once in odh-konflux-central. Replace the TaskSpec placeholders with
+# Render under integration-tests/<module>/ in odh-konflux-central. Replace the TaskSpec placeholders with
 # reviewed shared implementations before pointing an ITS at this file.
 apiVersion: tekton.dev/v1
 kind: PipelineRun
@@ -11,8 +11,6 @@ spec:
     pipeline: "__PLACEHOLDER_PIPELINE_TIMEOUT__"
     tasks: "__PLACEHOLDER_TASKS_TIMEOUT__"
     finally: "__PLACEHOLDER_FINALLY_TIMEOUT__"
-  taskRunTemplate:
-    serviceAccountName: "__PLACEHOLDER_ITS_SERVICE_ACCOUNT__"
   workspaces:
     - name: source
       volumeClaimTemplate:

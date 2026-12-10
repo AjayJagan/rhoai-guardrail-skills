@@ -38,11 +38,12 @@ and is expected to be edited in place after it lands.
 
 ### Module L3 onboarding (`.agents/skills/module-l3-onboarding/`)
 
-Scaffolds Konflux L3 PR testing for an OpenDataHub module operator. First
+Scaffolds Konflux L3 fresh-install PR testing for an OpenDataHub module operator. First
 it prepares `release-nudge.yaml` and `l3/` inputs and verifies the
 standalone install and TCK with Platform Tools. Then it wires nudge routes
-and the IntegrationTestScenario in `konflux-release-data` to the shared
-HCP PipelineRun in `odh-konflux-central`.
+and the module's IntegrationTestScenario in `konflux-release-data` to the
+module's fresh-install HCP PipelineRun under `integration-tests/<module>/` in
+`odh-konflux-central`.
 
 ```text
 /module-l3-onboarding https://github.com/org/module-operator
