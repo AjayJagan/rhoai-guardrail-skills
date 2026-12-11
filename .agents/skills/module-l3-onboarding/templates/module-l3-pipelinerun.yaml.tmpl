@@ -22,14 +22,7 @@ spec:
           accessModes: [ReadWriteOnce]
           resources:
             requests:
-              storage: "__PLACEHOLDER_SOURCE_WORKSPACE_SIZE__"
-    - name: test-reports
-      volumeClaimTemplate:
-        spec:
-          accessModes: [ReadWriteOnce]
-          resources:
-            requests:
-              storage: "__PLACEHOLDER_REPORT_WORKSPACE_SIZE__"
+              storage: 1Gi
     - name: diagnostics
       emptyDir:
         sizeLimit: 256Mi
@@ -71,7 +64,6 @@ spec:
         default: ""
     workspaces:
       - name: source
-      - name: test-reports
       - name: diagnostics
     tasks:
       - name: prepare
@@ -104,8 +96,9 @@ spec:
           - name: source
             workspace: source
         # Validate PR metadata and inputs. Output run-l3, operator-image and
-        # operator-image-key. Write repo/ and the resolved related-images file
-        # inside the configured module directory in the source workspace.
+        # operator-image-key. Check out into repo/ and write resolved images
+        # inside the configured module directory. Create reports/ in the source
+        # workspace before returning run-l3=true.
         taskSpec: __PLACEHOLDER_PREPARE_TASK_SPEC__
       - name: provision-hcp
         when: &eligible-pr
@@ -194,9 +187,6 @@ spec:
             value: $(params.platform-version)
         workspaces:
           - *source-workspace
-          - &report-workspace
-            name: test-reports
-            workspace: test-reports
         taskSpec:
           params:
             - name: credentials-secret
@@ -213,8 +203,6 @@ spec:
                 secretName: $(params.credentials-secret)
           workspaces:
             - name: source
-              readOnly: true
-            - name: test-reports
           steps:
             - name: run-core-tck
               image: $(params.platform-tools-image)
@@ -233,7 +221,7 @@ spec:
                 - name: OPERATOR_IMAGE_KEY
                   value: $(params.operator-image-key)
                 - name: REPORT_DIR
-                  value: $(workspaces.test-reports.path)/core-tck
+                  value: $(workspaces.source.path)/reports/core-tck
                 - name: MODULE_NAMESPACE
                   value: $(params.module-namespace)
                 - name: PLATFORM_VERSION
@@ -275,7 +263,10 @@ spec:
           - name: module-namespace
             value: $(params.module-namespace)
         workspaces:
-          - *report-workspace
+          - &report-workspace
+            name: test-reports
+            workspace: source
+            subPath: reports
         taskSpec:
           params:
             - name: credentials-secret

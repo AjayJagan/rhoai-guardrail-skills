@@ -109,7 +109,8 @@ that functional coverage is missing.
 
 The committed `related-images.yaml` remains names-only. If a later task needs
 resolved values, create a workspace-only file from the same nudge map and
-record that it is derived state.
+record that it is derived state. Create `repo/` and `reports/` in the shared
+workspace before returning `run-l3=true`.
 
 Stop before HCP provisioning when Component, branch, source revision, image
 repository, image digest, or configuration paths do not agree.
@@ -208,9 +209,13 @@ expect a full product installation rather than only the selected module.
 
 ## Step 5 — Collect reports and reclaim resources
 
-- Keep source and reports in per-run PVCs. Verify the generated PipelineRun
-  retains `tekton.dev/auto-cleanup-pvc: "true"` and that the tenant supports it.
-  Otherwise, verify PipelineRun pruning deletes the workspace claims.
+- Use one per-run PVC for `repo/` and `reports/`. Start with `1Gi` and
+  size it from pilot usage. Bind `reports/` as `test-reports` for shift-left
+  and the finalizer. Keep each task to one PVC-backed workspace for Tekton
+  workspace co-scheduling.
+- Verify the generated PipelineRun retains
+  `tekton.dev/auto-cleanup-pvc: "true"` and that the tenant supports it.
+  Otherwise, verify PipelineRun pruning deletes the workspace claim.
 - Declare the finalizer's `diagnostics` workspace in its TaskSpec. Use
   `$(workspaces.diagnostics.path)` for must-gather, staged reports, and archive
   scratch. The template binds a 256 MiB disk-backed `emptyDir`. Keep capture
@@ -297,7 +302,8 @@ Before enabling an ITS, verify:
 - core TCK and any enabled shift-left task have explicit timeouts that fit the
   HCP lease, with time reserved for cleanup;
 - cleanup is ordered and bounded;
-- per-run PVCs disappear after completion or pruning;
+- each task binds at most one PVC-backed workspace, and the per-run PVC
+  disappears after completion or pruning;
 - HCP reclamation checks claim ownership and handles a failed provisioning
   task that already created a claim;
 - the early-failure reporting path works without HCP.
