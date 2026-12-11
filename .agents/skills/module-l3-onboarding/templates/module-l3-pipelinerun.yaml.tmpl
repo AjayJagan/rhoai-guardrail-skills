@@ -59,6 +59,21 @@ spec:
       - name: ocp-version
         type: string
         default: "4.22"
+      - name: cluster-profile
+        type: string
+        default: aws-konflux-prod
+      - name: compute-node-type
+        type: string
+        default: m5.2xlarge
+      - name: hypershift-node-count
+        type: string
+        default: "3"
+      - name: hosted-management-cluster
+        type: string
+        default: hosted-mgmt2
+      - name: hcp-timeout
+        type: string
+        default: 1h
       - name: shift-left-image
         type: string
         default: ""
@@ -96,9 +111,9 @@ spec:
           - name: source
             workspace: source
         # Validate PR metadata and inputs. Output run-l3, operator-image and
-        # operator-image-key. Check out into repo/ and write resolved images
-        # inside the configured module directory. Create reports/ in the source
-        # workspace before returning run-l3=true.
+        # operator-image-key. Check out into repo/ and write
+        # .resolved-related-images.yaml in the configured module directory.
+        # Create reports/ in the source workspace before returning run-l3=true.
         taskSpec: __PLACEHOLDER_PREPARE_TASK_SPEC__
       - name: provision-hcp
         when: &eligible-pr
@@ -122,14 +137,15 @@ spec:
           - name: workflow
             value: hypershift-hostedcluster-workflow
           - name: clusterProfile
-            value: "__PLACEHOLDER_HCP_CLUSTER_PROFILE__"
+            value: $(params.cluster-profile)
           - name: releases
             value: >-
               {"latest":{"release":{"channel":"stable","version":"$(params.ocp-version)","architecture":"multi"}}}
           - name: timeout
-            value: "__PLACEHOLDER_HCP_TIMEOUT__"
+            value: $(params.hcp-timeout)
           - name: env
-            value: '__PLACEHOLDER_HCP_ENV_JSON__'
+            value: >-
+              {"COMPUTE_NODE_TYPE":"$(params.compute-node-type)","HYPERSHIFT_NODE_COUNT":"$(params.hypershift-node-count)","HOSTED_MANAGEMENT_CLUSTER":"$(params.hosted-management-cluster)"}
       - name: deploy-module
         when: *eligible-pr
         params:
@@ -175,6 +191,8 @@ spec:
         params:
           - *hcp-secret
           - *module-definition
+          - name: module-fixture-path
+            value: $(params.module-fixture-path)
           - name: module-config-dir
             value: $(params.module-config-dir)
           - *operator-image
@@ -191,6 +209,7 @@ spec:
           params:
             - name: credentials-secret
             - name: module-definition-path
+            - name: module-fixture-path
             - name: module-config-dir
             - name: operator-image
             - name: operator-image-key
@@ -204,8 +223,9 @@ spec:
           workspaces:
             - name: source
           steps:
-            - name: run-core-tck
-              image: $(params.platform-tools-image)
+            - name: wait-for-module-instance
+              image: quay.io/konflux-ci/konflux-test:stable@sha256:09328e5f47da168ffe951ec9c4242cd6761e61e0a235df1bba3f5158e757446d
+              timeout: 2m20s
               volumeMounts: &hcp-mount
                 - name: hcp-credentials
                   mountPath: /hcp
@@ -214,8 +234,56 @@ spec:
                 - &kubeconfig
                   name: KUBECONFIG
                   value: /hcp/kubeconfig
-                - name: MODULE_CONFIG_DIR
-                  value: $(workspaces.source.path)/repo/$(params.module-config-dir)
+                - &module-definition-env
+                  name: MODULE_DEFINITION
+                  value: $(workspaces.source.path)/repo/$(params.module-definition-path)
+                - name: MODULE_FIXTURE_PATH
+                  value: $(params.module-fixture-path)
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                [[ -n "$MODULE_FIXTURE_PATH" ]] || exit 0
+                test -s "$KUBECONFIG"
+                definition=$(oc --request-timeout=8s create --dry-run=client --validate=false -f "$MODULE_DEFINITION" -o json)
+                target=$(jq -er '
+                  .spec.instance | [.type.kind, .type.version, .type.group, .name]
+                  | select(all(.[]; type == "string" and length > 0))
+                  | [(.[0:3] | join(".") | ascii_downcase), .[3]] | @tsv
+                ' <<< "$definition")
+                read -r resource instance_name <<< "$target"
+                deadline=$((SECONDS + 120))
+                last_instance=
+                while (( SECONDS < deadline )); do
+                  if instance=$(oc --request-timeout=8s get "$resource" "$instance_name" -o json); then
+                    last_instance=$instance
+                    if jq -e '
+                      .metadata.generation as $generation
+                      | ($generation | type) == "number" and .status.observedGeneration == $generation
+                      and .status.phase == "Ready"
+                      and any(.status.conditions[]?; .type == "Ready" and .status == "True")
+                      and any(.status.conditions[]?; .type == "ProvisioningSucceeded" and .status == "True")
+                    ' <<< "$instance" >/dev/null; then
+                      printf '%s %s is ready at its current generation.\n' "$resource" "$instance_name"
+                      exit 0
+                    fi
+                  fi
+                  sleep 3
+                done
+                printf 'Timed out waiting for %s %s to reconcile.\n' "$resource" "$instance_name" >&2
+                if [[ -n "$last_instance" ]]; then
+                  jq '{generation: .metadata.generation, observedGeneration: .status.observedGeneration,
+                    phase: .status.phase, conditions: [.status.conditions[]? | {type, status, reason}]}' \
+                    <<< "$last_instance" >&2
+                fi
+                exit 1
+            - name: run-core-tck
+              image: $(params.platform-tools-image)
+              volumeMounts: *hcp-mount
+              env:
+                - *kubeconfig
+                - *module-definition-env
+                - name: RESOLVED_IMAGES
+                  value: $(workspaces.source.path)/repo/$(params.module-config-dir)/.resolved-related-images.yaml
                 - name: OPERATOR_IMAGE
                   value: $(params.operator-image)
                 - name: OPERATOR_IMAGE_KEY
@@ -234,7 +302,8 @@ spec:
                 mkdir -p "$REPORT_DIR/diagnostics"
                 export "$OPERATOR_IMAGE_KEY=$OPERATOR_IMAGE"
                 odh-platform-tools module test \
-                  --config-dir "$MODULE_CONFIG_DIR" \
+                  --config "$MODULE_DEFINITION" \
+                  --related-images-file "$RESOLVED_IMAGES" \
                   --namespace "$MODULE_NAMESPACE" \
                   --expected-platform-version "$PLATFORM_VERSION" \
                   --expected-platform-type OpenDataHub \
@@ -316,6 +385,7 @@ spec:
         # Declare the diagnostics workspace in the TaskSpec. Write must-gather,
         # staged reports, and upload scratch data under its bounded path.
         # Pass module-namespace to any namespace-scoped collector.
+        # Log failed core TCK check IDs and messages from reports/core-tck/results.json.
         # Publish before reclaiming the owned claim.
         taskSpec: __PLACEHOLDER_COLLECT_RECLAIM_AND_REPORT_TASK_SPEC__
       - name: reclaim-after-provision-failure

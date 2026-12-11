@@ -249,6 +249,8 @@ Only after Stage 1 and runtime rehearsal pass:
 4. Ensure deploy installs the controller package and applies `instance.yaml`
    when supplied, the core TCK checks that existing instance without owning its
    lifecycle, and cleanup runs operand/module teardown before HCP reclamation.
+   Follow the [instance readiness checks](references/shared-pipeline.md#step-3--run-the-generic-core-tck)
+   when rendering the core TCK.
 5. Configure the shift-left image, command, fixture, credentials, and JUnit
    contract.
 6. Validate the PipelineRun with Tekton admission. Pin its path and commit in
