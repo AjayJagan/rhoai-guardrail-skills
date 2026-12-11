@@ -152,6 +152,13 @@ been verified.
 
 ## Step 3 — Run the generic core TCK
 
+When deploy applies a fixture, set `module-fixture-path` and use the
+template's `wait-for-module-instance` step. Read the kind, version, group, and
+singleton name from the checked-out definition. Wait up to two minutes for
+`Ready=True`, `ProvisioningSucceeded=True`, phase `Ready`, and the current
+observed generation. Log the last observed conditions on timeout. Budget the
+wait inside the core TCK task timeout.
+
 Run the generic TCK against the instance created by deploy and write a JUnit
 report. Use the definition path explicitly so `module test` does not discover
 `instance.yaml` and switch to test-owned mode:
@@ -159,6 +166,7 @@ report. Use the definition path explicitly so `module test` does not discover
 ```bash
 odh-platform-tools module test \
   --config <config-dir>/module.yaml \
+  --related-images-file <config-dir>/.resolved-related-images.yaml \
   --expected-platform-version <approved-version> \
   --junit-output <report-dir>/core-tck.xml
 ```
@@ -225,6 +233,11 @@ expect a full product installation rather than only the selected module.
 - Check the tenant's effective memory and ephemeral-storage limits. Set step
   `computeResources` for collection, test, or publishing steps when tenant
   defaults do not bound them. Size overrides from pilot usage.
+
+Before cleanup, read `core-tck/results.json` from the reports workspace when
+present. Log the case name, ID, and message for each failed or errored check.
+Limit the output to 25 lines and 400 characters per message. Keep the JUnit
+summary when the JSON report is unavailable.
 
 Preserve the first meaningful failure status while collecting:
 
