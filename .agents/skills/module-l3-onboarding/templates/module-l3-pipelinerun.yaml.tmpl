@@ -1,9 +1,11 @@
-# Render once in odh-konflux-central. Replace the TaskSpec placeholders with
-# reviewed shared implementations before pointing an ITS at this file.
+# Render as integration-tests/<module>/l3-fresh-install-pipelinerun.yaml.
+# Replace the TaskSpec placeholders before pointing the module's ITS at this file.
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
   generateName: odh-module-l3-
+  annotations:
+    tekton.dev/auto-cleanup-pvc: "true"
   labels:
     pipelines.appstudio.openshift.io/type: test
 spec:
@@ -28,6 +30,9 @@ spec:
           resources:
             requests:
               storage: "__PLACEHOLDER_REPORT_WORKSPACE_SIZE__"
+    - name: diagnostics
+      emptyDir:
+        sizeLimit: 256Mi
   pipelineSpec:
     params:
       - name: SNAPSHOT
@@ -58,12 +63,16 @@ spec:
         default: quay.io/stobin/odh-platform-tools:0.3.0
       - name: platform-version
         type: string
+      - name: ocp-version
+        type: string
+        default: "4.22"
       - name: shift-left-image
         type: string
         default: ""
     workspaces:
       - name: source
       - name: test-reports
+      - name: diagnostics
     tasks:
       - name: prepare
         params:
@@ -122,7 +131,8 @@ spec:
           - name: clusterProfile
             value: "__PLACEHOLDER_HCP_CLUSTER_PROFILE__"
           - name: releases
-            value: '__PLACEHOLDER_HCP_RELEASES_JSON__'
+            value: >-
+              {"latest":{"release":{"channel":"stable","version":"$(params.ocp-version)","architecture":"multi"}}}
           - name: timeout
             value: "__PLACEHOLDER_HCP_TIMEOUT__"
           - name: env
@@ -166,6 +176,7 @@ spec:
         # Set up OpenShift namespace and pull access, deploy, and apply the fixture.
         taskSpec: __PLACEHOLDER_DEPLOY_MODULE_TASK_SPEC__
       - name: core-tck
+        timeout: 10m
         runAfter: [deploy-module]
         when: *eligible-pr
         params:
@@ -241,9 +252,11 @@ spec:
                   --expected-platform-type OpenDataHub \
                   --diagnostics-dir "$REPORT_DIR/diagnostics" \
                   --junit-output "$REPORT_DIR/junit.xml" \
+                  --timeout 5m \
                   --output json > "$REPORT_DIR/results.json"
       - name: shift-left
         runAfter: [core-tck]
+        # Set a task timeout from the suite and HCP lease before enabling.
         when:
           - input: $(tasks.prepare.results.run-l3)
             operator: in
@@ -281,6 +294,8 @@ spec:
                 - *kubeconfig
                 - name: SNAPSHOT
                   value: $(params.SNAPSHOT)
+                - name: MODULE_NAMESPACE
+                  value: $(params.module-namespace)
                 - name: ARTIFACT_DIR
                   value: $(workspaces.test-reports.path)/shift-left
     finally:
@@ -305,9 +320,56 @@ spec:
             value: $(tasks.status)
         workspaces:
           - *report-workspace
-        # Gather on failure before reclaiming the owned claim. Publish reports
-        # and invoke the shared PR comment StepAction after verified upload.
+          - name: diagnostics
+            workspace: diagnostics
+        # Declare the diagnostics workspace in the TaskSpec. Write must-gather,
+        # staged reports, and upload scratch data under its bounded path.
+        # Pass module-namespace to any namespace-scoped collector.
+        # Publish before reclaiming the owned claim.
         taskSpec: __PLACEHOLDER_COLLECT_RECLAIM_AND_REPORT_TASK_SPEC__
+      - name: reclaim-after-provision-failure
+        when:
+          - input: $(tasks.provision-hcp.status)
+            operator: in
+            values: [Failed]
+        params:
+          - name: claim-namespace
+            value: $(context.pipelineRun.namespace)
+          - name: owner-uid
+            value: $(context.pipelineRun.uid)
+        taskSpec:
+          params:
+            - name: claim-namespace
+            - name: owner-uid
+          steps:
+            - name: delete-owned-claims
+              image: quay.io/konflux-ci/konflux-test:stable@sha256:09328e5f47da168ffe951ec9c4242cd6761e61e0a235df1bba3f5158e757446d
+              timeout: 2m
+              env:
+                - name: CLAIM_NAMESPACE
+                  value: $(params.claim-namespace)
+                - name: OWNER_UID
+                  value: $(params.owner-uid)
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                [[ -n "$CLAIM_NAMESPACE" && -n "$OWNER_UID" ]]
+                resource=testplatformclusters.ci.openshift.org
+
+                # The provisioning task can create a claim before emitting results.
+                claims=$(oc -n "$CLAIM_NAMESPACE" --request-timeout=15s get "$resource" -o json |
+                  jq -r --arg uid "$OWNER_UID" '
+                    .items[] | select(any(.metadata.ownerReferences[]?;
+                      .kind == "PipelineRun" and .uid == $uid)) | .metadata.name
+                  ')
+                while IFS= read -r claim; do
+                  [[ -n "$claim" ]] || continue
+                  current=$(oc -n "$CLAIM_NAMESPACE" --request-timeout=15s get "$resource" "$claim" --ignore-not-found -o json)
+                  [[ -n "$current" ]] || continue
+                  jq -e --arg uid "$OWNER_UID" 'any(.metadata.ownerReferences[]?;
+                    .kind == "PipelineRun" and .uid == $uid)' <<< "$current" >/dev/null
+                  oc -n "$CLAIM_NAMESPACE" --request-timeout=15s delete "$resource" "$claim" --ignore-not-found --wait=false
+                done <<< "$claims"
       - name: report-without-hcp
         when:
           - input: $(tasks.provision-hcp.status)

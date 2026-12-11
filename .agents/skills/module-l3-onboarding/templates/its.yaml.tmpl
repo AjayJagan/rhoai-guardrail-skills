@@ -18,6 +18,7 @@ spec:
       - name: revision
         value: "__PLACEHOLDER_PIPELINERUN_COMMIT__"
       - name: pathInRepo
+        # Use the module's verified PipelineRun under integration-tests/<module>/.
         value: "__PLACEHOLDER_PIPELINERUN_PATH__"
   params:
     - name: module-component
@@ -25,7 +26,7 @@ spec:
     - name: module-config-dir
       value: "__PLACEHOLDER_MODULE_CONFIG_DIR__"
     - name: target-branch
-      value: main
+      value: "__PLACEHOLDER_TARGET_BRANCH__"
     - name: module-definition-path
       value: "__PLACEHOLDER_MODULE_CONFIG_DIR__/module.yaml"
     - name: module-fixture-path

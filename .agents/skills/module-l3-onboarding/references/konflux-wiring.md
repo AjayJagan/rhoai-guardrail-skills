@@ -15,7 +15,7 @@ The usual repositories are:
 |---|---|---|
 | Module operator repository | Definition, fixture, related-image contract, nudge values, optional test setup | Module PR |
 | `konflux-release-data` | Tenant Components, NudgeConfig, Renovate configuration, ITS registration where applicable | Internal MR |
-| `odh-konflux-central` | Shared PipelineRun, GitOps mirrors, reusable reporting and provisioning integration | Central PR |
+| `odh-konflux-central` | Module PipelineRun, GitOps mirrors, reusable reporting and provisioning integration | Central PR |
 
 Use the version of each repository that the target tenant's Kustomization
 actually includes. Do not edit a similarly named resource from an inactive
@@ -37,11 +37,18 @@ Before editing Konflux resources, record:
 - build image repositories;
 - distribution image repositories;
 - expected image keys in `release-nudge.yaml`;
-- exact shared PipelineRun revision.
+- module PipelineRun path and revision.
+
+Inspect `.tekton/` at the receiving Component's configured branch. Check the
+PaC Repository configuration for centrally supplied PipelineRuns. Verify the
+effective PR event and target-branch filters. Evaluate `on-cel-expression`
+first when it is present. Set the ITS target branch to the branch that matches
+both the receiving Component and the effective PR build. Verify the nudge PR
+targets the same branch.
 
 Verify that each Component's build and distribution repositories match the
 complete pullspecs used by the module's nudge file. Do not infer a repository
-from a variable name or assume that the target branch is `main`.
+from a variable name.
 
 Stop when a Component, branch, repository, image key, or tenant cannot be
 matched to evidence in the checked-out configuration.
@@ -105,13 +112,15 @@ user has explicitly approved a different policy.
 
 ## Step 4 — Configure the integration test scenario
 
-Use the ITS template with a verified shared PipelineRun. Replace every
-placeholder with a confirmed value:
+Use the ITS template with the module's verified PipelineRun. Set
+`resourceKind: pipelinerun` and pin `revision` and `pathInRepo`. Replace
+every placeholder with a confirmed value. If the PipelineRun commit is
+pending, report it and defer rendering the ITS. Verify:
 
 - tenant and namespace;
 - receiving Component;
 - source repository and target branch;
-- shared PipelineRun name and revision;
+- module PipelineRun path and revision;
 - module definition path;
 - optional module fixture path;
 - names-only related-image template path;
@@ -156,8 +165,10 @@ Mirror only the resources that the central repository owns:
 - nudge routes in `gitops/nudge-config.yaml`;
 - receiving Components in the appropriate CI or release component file;
 - matching Renovate ConfigMaps and Component annotations;
-- ITS resources in the central integration-test-scenario file;
-- the shared PipelineRun when it is added or updated.
+- ITS resources in the central integration-test-scenario file.
+
+Include any PipelineRun changes under `integration-tests/<module>/` in the
+central PR.
 
 Keep these concepts distinct:
 
@@ -193,7 +204,7 @@ Before asking to publish, validate locally as far as repository access permits:
   contract;
 - the shift-left image and report contract are complete, or the ITS is
   explicitly optional core-only;
-- the shared pipeline's cleanup and HCP ownership checks are present.
+- the module PipelineRun's cleanup and HCP ownership checks are present.
 
 Report validation that could not run because internal access, admission, or
 cluster credentials were unavailable. Do not convert an unavailable check into
@@ -209,7 +220,7 @@ Show the user the proposed changes grouped by repository, including:
 - validation commands and results;
 - unresolved dependencies;
 - whether the ITS remains optional;
-- whether any shared PipelineRun or GitOps resource changes are included.
+- whether any module PipelineRun or GitOps resource changes are included.
 
 Ask once for explicit approval to publish the complete set. After approval,
 create topic branches, push changes, and open the module PR, central PR, and
@@ -225,7 +236,7 @@ prepared diff.
 - Nudge source and target Components are in different tenant namespaces.
 - The target branch is not the branch assumed by the ITS.
 - Renovate matches a file path different from the path used by the pipeline.
-- The ITS passes parameters that the shared PipelineRun does not consume.
+- The ITS passes parameters that the module PipelineRun does not consume.
 - The PipelineRun revision differs between the ITS and the reviewed central PR.
 - The module's names-only related-image contract is confused with resolved
   nudge values.
@@ -245,5 +256,5 @@ Renovate annotations, ITS schema, or central GitOps generation changes.
 
 - [Konflux component nudges](https://konflux-ci.dev/docs/building/component-nudges/)
 - [Konflux custom integration tests](https://konflux-ci.dev/docs/testing/integration/creating/)
-- [Shared pipeline](shared-pipeline.md)
+- [Module PipelineRun](shared-pipeline.md)
 - [Platform Tools verification](platform-tools.md)

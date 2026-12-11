@@ -6,7 +6,7 @@ user-invocable: true
 
 # ODH module L3 onboarding
 
-Onboard one module-operator repository to the shared Konflux L3 PR gate. The
+Onboard one module-operator to Konflux L3 PR gating for the first time. The
 workflow is deliberately staged: first discover and validate local inputs, then
 optionally rehearse on an authorized disposable cluster, and only then prepare
 Konflux/GitOps activation.
@@ -21,6 +21,9 @@ Konflux/GitOps activation.
 - **Do not guess.** Stop and ask when the module GVK, singleton name, controller
   image key, Component, target branch, platform version, config directory,
   image digest, shift-left command, credentials, or cleanup owner is unresolved.
+- **No placeholders in rendered manifests.** Resolve every PipelineRun and ITS
+  field and TaskSpec. If an input is missing, report the blocker, ask for user input.
+  render.
 - **No unsafe cluster work.** Run runtime rehearsal only on a user-authorized
   disposable OpenShift or HCP cluster. If that authorization is unavailable,
   stop and request it before installation or cleanup.
@@ -80,8 +83,9 @@ the generic module `instance.yaml`.
 Inspect repository rules, deployment docs, charts/overlays, CRDs, CI, test
 images, release inputs, and the parent ODH handler. Use the Platform Tools
 reference to cross-check its registration under
-`opendatahub-operator/internal/controller/modules`. Record this table before
-generating anything:
+`opendatahub-operator/internal/controller/modules`. Check `.tekton/` and
+[verify the PR build branch](references/konflux-wiring.md#step-1--verify-components-and-branches)
+before writing files. Record this table:
 
 | Field | Evidence |
 |---|---|
@@ -133,6 +137,10 @@ execution:
 quay.io/stobin/odh-platform-tools:0.3.0
 ```
 
+If the install source renders multiple CRDs, follow
+[Sources with multiple CRDs](references/platform-tools.md#sources-with-multiple-crds).
+Use the command below for a single CRD.
+
 Generate the final definition from the real Helm/Kustomize source after the
 names-only related-image file exists:
 
@@ -150,7 +158,8 @@ For example, a chart with an unwanted `odh-` prefix may require an explicit
 
 Create a names-only related-image file from the template. Keep the root
 `release-nudge.yaml` separate and do not overwrite the names-only file with
-resolved values.
+resolved values. If the nudge file is missing, follow
+[Seed the initial nudge file](references/platform-tools.md#seed-the-initial-nudge-file).
 
 Create or validate the module fixture as exactly one cluster-scoped object with
 the same GVK and name as `module.yaml`. If the module installs a child operator
@@ -234,15 +243,16 @@ Only after Stage 1 and runtime rehearsal pass:
    candidate operator image digest.
 2. Add/verify nudge routes and exact Renovate `fileMatch` for the confirmed
    nudge path.
-3. Render the shared PipelineRun with separate `deploy-module`, `core-tck`, and
-   `shift-left` tasks.
+3. Render a new module PipelineRun under `integration-tests/<module>/` in
+   `odh-konflux-central`. Keep separate
+   `deploy-module`, `core-tck`, and `shift-left` tasks.
 4. Ensure deploy installs the controller package and applies `instance.yaml`
    when supplied, the core TCK checks that existing instance without owning its
    lifecycle, and cleanup runs operand/module teardown before HCP reclamation.
 5. Configure the shift-left image, command, fixture, credentials, and JUnit
    contract.
-6. Validate the PipelineRun with Tekton admission and render the ITS with exact
-   paths and parameter names.
+6. Validate the PipelineRun with Tekton admission. Pin its path and commit in
+   the module ITS and verify the parameter mapping.
 7. Keep the ITS optional until both suites, artifact reporting, and cleanup pass.
 
 Do not edit or publish shared GitOps resources without explicit approval.
@@ -253,7 +263,7 @@ Read only the references justified by the current mode:
 
 - [Platform Tools verification](references/platform-tools.md) — Stage 1 inputs,
   nudge coverage, and rehearsal commands.
-- [Shared pipeline](references/shared-pipeline.md) — task graph, artifacts,
+- [Module PipelineRun](references/shared-pipeline.md) — task graph, artifacts,
   cleanup ordering, and child-operator/operand examples.
 - [Konflux wiring](references/konflux-wiring.md) — Components, nudges, ITS, and
   GitOps submission.
