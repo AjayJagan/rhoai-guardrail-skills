@@ -59,6 +59,21 @@ spec:
       - name: ocp-version
         type: string
         default: "4.22"
+      - name: cluster-profile
+        type: string
+        default: aws-konflux-prod
+      - name: compute-node-type
+        type: string
+        default: m5.2xlarge
+      - name: hypershift-node-count
+        type: string
+        default: "3"
+      - name: hosted-management-cluster
+        type: string
+        default: hosted-mgmt2
+      - name: hcp-timeout
+        type: string
+        default: 1h
       - name: shift-left-image
         type: string
         default: ""
@@ -122,14 +137,15 @@ spec:
           - name: workflow
             value: hypershift-hostedcluster-workflow
           - name: clusterProfile
-            value: "__PLACEHOLDER_HCP_CLUSTER_PROFILE__"
+            value: $(params.cluster-profile)
           - name: releases
             value: >-
               {"latest":{"release":{"channel":"stable","version":"$(params.ocp-version)","architecture":"multi"}}}
           - name: timeout
-            value: "__PLACEHOLDER_HCP_TIMEOUT__"
+            value: $(params.hcp-timeout)
           - name: env
-            value: '__PLACEHOLDER_HCP_ENV_JSON__'
+            value: >-
+              {"COMPUTE_NODE_TYPE":"$(params.compute-node-type)","HYPERSHIFT_NODE_COUNT":"$(params.hypershift-node-count)","HOSTED_MANAGEMENT_CLUSTER":"$(params.hosted-management-cluster)"}
       - name: deploy-module
         when: *eligible-pr
         params:

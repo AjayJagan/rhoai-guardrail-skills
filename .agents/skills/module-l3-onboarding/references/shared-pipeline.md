@@ -117,8 +117,16 @@ repository, image digest, or configuration paths do not agree.
 
 ## Step 2 — Provision and deploy
 
-Reuse the approved ODH HCP provisioning task. Use `ocp-version: "4.22"`
-unless the target tenant requires another OpenShift HCP release.
+Reuse the approved ODH HCP provisioning task and the defaults from
+[`odh-konflux-central`](https://github.com/opendatahub-io/odh-konflux-central/blob/main/integration-tests/template/pr-its-pipelinerun.yaml).
+Override the PipelineRun parameters through the ITS only when the target
+tenant uses different approved settings.
+
+- `cluster-profile` defaults to `aws-konflux-prod`.
+- `ocp-version` defaults to `4.22`.
+- `compute-node-type` defaults to `m5.2xlarge` and `hypershift-node-count` to `3`.
+- `hosted-management-cluster` defaults to `hosted-mgmt2`.
+- `hcp-timeout` defaults to `1h`.
 
 Before deployment, verify:
 
