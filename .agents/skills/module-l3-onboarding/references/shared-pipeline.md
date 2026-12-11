@@ -1,13 +1,16 @@
-# Shared module L3 pipeline
+# Module L3 PipelineRun
 
-Use this reference when preparing or reviewing the shared Konflux PipelineRun
-after the module has passed Platform Tools validation. It describes the generic
-pipeline contract; it does not define module-specific operands, routes, PVCs,
-or functional test selectors.
+Use this reference after the module has passed Platform Tools validation.
 
-The shared PipelineRun should be published once under the ODH central pipeline
-repository. Each module ITS supplies its own verified paths, image inputs, and
-module-specific setup through parameters.
+- Render [the template](../templates/module-l3-pipelinerun.yaml.tmpl) in
+  `odh-konflux-central` at
+  `integration-tests/<module>/l3-fresh-install-pipelinerun.yaml`.
+- Reuse approved HCP provisioning tasks and reporting StepActions.
+- Fill every TaskSpec. Use the Model Registry PoC's Snapshot validation,
+  source checkout, and finalizers as references. Adapt Component, branch,
+  paths, and credentials to the target tenant.
+- Point the module's ITS to its PipelineRun path and pinned commit. Pass
+  verified paths, image inputs, and module-specific setup through parameters.
 
 Use this exact Platform Tools image in `prepare`, `deploy-module`, `core-tck`,
 and any other task that invokes the CLI:
@@ -18,7 +21,7 @@ quay.io/stobin/odh-platform-tools:0.3.0
 
 ## Pipeline ownership and scope
 
-The shared pipeline owns:
+The module PipelineRun owns:
 
 - Snapshot and candidate-revision verification;
 - Platform Tools lint and deployment;
@@ -36,12 +39,12 @@ The module repository owns:
 - shift-left image, command, environment, credentials, and report contract;
 - module-specific operand cleanup.
 
-The shared pipeline must not infer module behavior from resource names or from
-the Model Registry example.
+Verify module-specific setup and cleanup against that module's install and
+test contract.
 
 ## Task and parameter contract
 
-The ITS and shared PipelineRun must use the same parameter names and paths.
+The ITS and module PipelineRun must use the same parameter names and paths.
 Verify the mapping before publishing either resource.
 
 | Task | Main inputs | Required outputs or checks | Failure behavior |
@@ -106,14 +109,18 @@ that functional coverage is missing.
 
 The committed `related-images.yaml` remains names-only. If a later task needs
 resolved values, create a workspace-only file from the same nudge map and
-record that it is derived state.
+record that it is derived state. Create `repo/` and `reports/` in the shared
+workspace before returning `run-l3=true`.
 
 Stop before HCP provisioning when Component, branch, source revision, image
 repository, image digest, or configuration paths do not agree.
 
 ## Step 2 — Provision and deploy
 
-Reuse the approved ODH HCP provisioning task. Before deployment, verify:
+Reuse the approved ODH HCP provisioning task. Use `ocp-version: "4.22"`
+unless the target tenant requires another OpenShift HCP release.
+
+Before deployment, verify:
 
 - the kubeconfig belongs to the current HCP claim;
 - the namespace is available and intended for this run;
@@ -175,20 +182,22 @@ The task must fail when:
 ## Step 4 — Run the optional shift-left test
 
 Define `shift-left` separately with `runAfter: [core-tck]` and a `when` guard
-that runs it only when `shift-left-image` is configured. Verify that the
+that runs it only when `shift-left-image` is configured. Set an explicit task
+timeout before enabling it. Fit deployment, both tests, and cleanup within
+the verified HCP lease. Verify that the
 instance created by deploy is Ready before invoking the shift-left image. The
 task uses that same live instance; it does not create a second module CR.
 
 Before activation, verify the image's:
 
 - exact digest and supported architecture;
-- entrypoint and required command;
-- `KUBECONFIG` handling;
-- namespace and environment variables;
+- entrypoint and required command or arguments. Set `command` and `args`
+  explicitly if the image defaults do not run the suite;
+- the mounted `KUBECONFIG`, `MODULE_NAMESPACE`, and any additional inputs;
 - credentials and pull secrets;
 - expected module and operand fixtures;
 - external object storage, OCI registry, Route, or internet dependencies;
-- JUnit path and report filename.
+- a nonzero exit code on failure and JUnit at `$ARTIFACT_DIR/junit.xml`.
 
 The shift-left task must use the same HCP cluster and preserve the module
 fixture when the test expects an existing installation. Apply and wait for any
@@ -199,6 +208,23 @@ Do not assume the image entrypoint is portable. A published test image may
 expect a full product installation rather than only the selected module.
 
 ## Step 5 — Collect reports and reclaim resources
+
+- Use one per-run PVC for `repo/` and `reports/`. Start with `1Gi` and
+  size it from pilot usage. Bind `reports/` as `test-reports` for shift-left
+  and the finalizer. Keep each task to one PVC-backed workspace for Tekton
+  workspace co-scheduling.
+- Verify the generated PipelineRun retains
+  `tekton.dev/auto-cleanup-pvc: "true"` and that the tenant supports it.
+  Otherwise, verify PipelineRun pruning deletes the workspace claim.
+- Declare the finalizer's `diagnostics` workspace in its TaskSpec. Use
+  `$(workspaces.diagnostics.path)` for must-gather, staged reports, and archive
+  scratch. The template binds a 256 MiB disk-backed `emptyDir`. Keep capture
+  timeouts and per-pod log limits. Pass `module-namespace` to any collector
+  that reads namespaced pods, events, or logs. Reserve time in the finally
+  budget for module teardown and claim deletion after collection.
+- Check the tenant's effective memory and ephemeral-storage limits. Set step
+  `computeResources` for collection, test, or publishing steps when tenant
+  defaults do not bound them. Size overrides from pilot usage.
 
 Preserve the first meaningful failure status while collecting:
 
@@ -224,15 +250,22 @@ from a test-owned object and only after the bounded wait has expired. Verify
 HCP claim ownership against the current PipelineRun UID before reclamation.
 Never reclaim a claim that cannot be proven to belong to this run.
 
-The early-failure reporting path must not require HCP or kubeconfig. Use trusted
-PR metadata and report the preparation failure without attempting cluster
-cleanup that was never started.
+If provisioning fails after creating a claim, `reclaim-after-provision-failure`
+finds claims in the run's namespace by owner UID. It uses tenant credentials
+and works without provisioning results or an HCP kubeconfig. Keep the claim's
+PipelineRun owner reference for cleanup when the run is pruned.
+
+Keep early-failure reporting independent of HCP cleanup. Use trusted PR
+metadata and report the preparation failure without kubeconfig.
 
 ## Reporting and status sharing
 
-Use the reviewed shared OCI publisher and `share-status-on-pull-request`
-StepAction. Keep reporter credentials in trusted reporting tasks. Verify that
-the current PR head still matches before posting a comment.
+Use Konflux task logs for both normal and pre-HCP results. When the tenant
+provides approved private OCI storage, pin the reviewed publisher image by
+digest. For optional PR comments, verify the shared StepAction’s credential
+contract, bind the existing credential to the trusted reporting task, and
+verify that the PR head still matches. Keep the pre-HCP reporter independent
+of the HCP kubeconfig.
 
 Publish reports before HCP reclamation. If both suites run, either publish both
 JUnit files separately or create a combined input explicitly; do not silently
@@ -258,7 +291,7 @@ which resources it owns during cleanup.
 Before enabling an ITS, verify:
 
 - the rendered PipelineRun passes Tekton admission;
-- every placeholder is resolved;
+- every TaskSpec is a mapping and no placeholder tokens remain;
 - all ITS parameters map to consumed PipelineRun parameters;
 - `quay.io/stobin/odh-platform-tools:0.3.0` is used consistently;
 - image-pull secrets are actually mounted or passed to every required task;
@@ -266,9 +299,14 @@ Before enabling an ITS, verify:
 - core TCK uses the intended fixture lifecycle;
 - shift-left uses the intended existing-instance lifecycle;
 - report files are checked for existence;
+- core TCK and any enabled shift-left task have explicit timeouts that fit the
+  HCP lease, with time reserved for cleanup;
 - cleanup is ordered and bounded;
-- HCP reclamation verifies claim ownership;
-- the early-failure path works without HCP.
+- each task binds at most one PVC-backed workspace, and the per-run PVC
+  disappears after completion or pruning;
+- HCP reclamation checks claim ownership and handles a failed provisioning
+  task that already created a claim;
+- the early-failure reporting path works without HCP.
 
 ## Limitations
 
@@ -279,13 +317,17 @@ pilot on an authorized disposable HCP cluster before making the ITS required.
 
 ## Maintenance and references
 
-Keep the shared PipelineRun generic and update it once for reusable behavior.
-Module-specific differences belong in ITS parameters or repository-owned setup
-steps. Re-check this reference whenever the shared task names, Platform Tools
-CLI, HCP provisioning contract, or reporting StepActions change.
+Keep reusable behavior in shared Tasks and StepActions. Keep module-specific
+setup in the module PipelineRun or module-owned setup steps. Re-check this
+reference when the Platform Tools CLI, HCP provisioning contract, or reporting
+StepActions change.
 
 - [Platform Tools verification](platform-tools.md)
 - [Konflux wiring](konflux-wiring.md)
+- [Model Registry Snapshot and reporting PoC](https://github.com/AjayJagan/model-registry-operator/blob/c4f8b5779f1f2a50559fd006d7ab7ba78f880c69/ci/boring-builds-poc/l3-pipelinerun.yaml)
 - [ODH PR ITS template](https://github.com/opendatahub-io/odh-konflux-central/blob/main/integration-tests/template/pr-its-pipelinerun.yaml)
 - [Model Registry PoC pipeline](https://github.com/StevenTobin/model-registry-operator-bb/blob/fbb5f33ff3ca2def3fb309631df4363424495976/ci/boring-builds-poc/l3-pipelinerun.yaml)
 - [Konflux component nudges](https://konflux-ci.dev/docs/building/component-nudges/)
+- [Konflux ephemeral cluster cleanup](https://konflux-ci.dev/docs/testing/integration/third-parties/openshift-ci/#task-deprovision-ephemeral-cluster)
+- [Tekton workspace PVC cleanup](https://tekton.dev/docs/pipelines/affinityassistants/#pvc-auto-cleanup-for-workspaces-mode)
+- [Konflux compute resource overrides](https://konflux-ci.dev/docs/building/overriding-compute-resources/)

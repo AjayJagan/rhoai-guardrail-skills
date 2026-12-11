@@ -128,7 +128,35 @@ has approved repository changes.
 If the parent handler, rendered manifests, and release configuration disagree,
 stop and ask. Do not choose a list merely because it makes generation pass.
 
+### Seed the initial nudge file
+
+If the module has no `release-nudge.yaml`, use a pinned parent ODH Operator
+revision for the intended release. Record its `manifests-config.yaml` revision
+and the selected platform. Run the
+[seed script](../scripts/seed-release-nudge.py) with Python 3 and PyYAML:
+
+```bash
+python3 <skill-dir>/scripts/seed-release-nudge.py \
+  <operator-checkout>/manifests-config.yaml <config-dir>/related-images.yaml \
+  <repo-root>/release-nudge.yaml --platform odh
+```
+
+The script matches the names-only contract to `imageOverrides` and combines
+each selected platform's `base` and `digest`. For missing pins, verify the
+image references in the selected overlay's `params.env` against the rendered
+Deployment and the intended release channel. Pass `--params-env <path>` once
+those references are approved. The script uses Skopeo to resolve each missing
+key's exact tag or digest and reports the source reference and resulting pin.
+
+If a key is still missing, get its digest from approved release inputs.
+The script creates the file only when every expected key has a pin. Check
+pullability in the intended registry, then run the Step 4 checks. Konflux
+nudges maintain the file after the initial seed.
+
 ## Step 3 — Generate `module.yaml`
+
+If the install source renders multiple CRDs, follow
+[Sources with multiple CRDs](#sources-with-multiple-crds).
 
 Generate from the real Helm chart or Kustomize source after the names-only
 contract exists:
@@ -164,6 +192,21 @@ Create or validate `instance.yaml` as exactly one cluster-scoped object with
 the same GVK and name as the module definition when the TCK owns the fixture.
 If the module installs a child operator but does not create the application
 operand, define separate operand setup and cleanup instead.
+
+### Sources with multiple CRDs
+
+`module generate` requires one CRD. When the source renders multiple CRDs,
+match the primary group, version, and kind from the parent ODH handler to
+exactly one rendered CRD that serves that version. Stop and report the
+evidence if the match cannot be verified.
+
+Author or reuse `module.yaml` with the matched API in `spec.instance.type`
+and the handler's singleton name in `spec.instance.name`. Use the review
+checks above for the rest of the definition. Keep all supporting CRDs in
+the original install source and lint the full bundle in Step 4.
+
+For Model Registry, use `AIHub/default-aihub` and keep `Catalog` in the
+`config/overlays/aihub` bundle.
 
 ## Step 4 — Run offline validation
 
@@ -282,5 +325,5 @@ or examples, not in this generic reference.
 - [ODH module handler registrations](https://github.com/opendatahub-io/opendatahub-operator/tree/main/internal/controller/modules)
 - [Konflux image build results](https://konflux-ci.dev/docs/building/creating/#finding-the-built-images)
 - [Konflux component nudges](https://konflux-ci.dev/docs/building/component-nudges/)
-- [Shared pipeline](shared-pipeline.md)
+- [Module PipelineRun](shared-pipeline.md)
 - [Konflux wiring](konflux-wiring.md)
