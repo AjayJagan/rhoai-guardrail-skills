@@ -129,6 +129,8 @@ spec:
             value: $(tasks.prepare.results.operator-image-key)
           - name: module-config-dir
             value: $(params.module-config-dir)
+          - name: module-definition-path
+            value: $(params.module-definition-path)
           - name: names-file
             value: $(params.related-images-template-path)
           - name: nudge-file
@@ -141,6 +143,7 @@ spec:
             - name: operator-image
             - name: operator-image-key
             - name: module-config-dir
+            - name: module-definition-path
             - name: names-file
             - name: nudge-file
           workspaces:
@@ -156,6 +159,8 @@ spec:
                   value: $(params.operator-image-key)
                 - name: CONFIG_DIR
                   value: $(params.module-config-dir)
+                - name: MODULE_DEFINITION
+                  value: $(params.module-definition-path)
                 - name: IMAGE_NAMES
                   value: $(params.names-file)
                 - name: NUDGE_FILE
@@ -165,9 +170,16 @@ spec:
                 set -euo pipefail
                 [[ "$OPERATOR_IMAGE_KEY" =~ ^RELATED_IMAGE_[A-Z0-9_]+$ ]]
                 names=$(awk '$1 == "-" && $2 == "name:" {print $3}' "$IMAGE_NAMES" | jq -Rn '[inputs]')
-                jq -e --argjson names "$names" --arg key "$OPERATOR_IMAGE_KEY" --arg image "$OPERATOR_IMAGE" '
+                definition_names=$(awk '
+                  /^  relatedImages:[[:space:]]*($|#)/ { related = 1; next }
+                  related && /^  [^[:space:]-]/ { related = 0 }
+                  related && $1 == "-" { print $2 }
+                ' "$MODULE_DEFINITION" | jq -Rn '[inputs]')
+                jq -e --argjson names "$names" --argjson definition_names "$definition_names" \
+                  --arg key "$OPERATOR_IMAGE_KEY" --arg image "$OPERATOR_IMAGE" '
                   def pinned: type == "string" and test("^[^[:space:]@]+@sha256:[a-f0-9]{64}$");
                   if ($names | length != (unique | length)) then error("Duplicate related-image name")
+                  elif ($names | sort) != ($definition_names | sort) then error("related-images.yaml names must match module.yaml spec.relatedImages")
                   elif ($names | index($key)) == null then error("Snapshot image key is missing from the related-image list")
                   elif ($image | pinned | not) then error("Snapshot image must be digest-pinned")
                   elif type != "object" then error("Nudge input must be an image mapping")

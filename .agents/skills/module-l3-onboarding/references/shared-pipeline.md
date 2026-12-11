@@ -159,8 +159,9 @@ until the controller, handshake ConfigMap, and supplied module instance have
 been verified.
 
 Use `resolve-related-images` after Snapshot preparation and before HCP
-provisioning. Require the declared controller self-reference in the checked-in
-nudge map. Replace it with the verified Snapshot pullspec and validate every
+provisioning. Verify that the names list matches the module definition’s
+`spec.relatedImages`. Require the declared controller self-reference in the
+checked-in nudge map. Replace it with the verified Snapshot pullspec and validate every
 declared value. Deploy and core TCK use the resulting runtime files. Before
 TCK, verify the parent image and its injected environment value. Set
 `reflective-child-targets` for any child Deployments that reuse that image.
