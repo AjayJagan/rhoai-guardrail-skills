@@ -247,15 +247,22 @@ Only after Stage 1 and runtime rehearsal pass:
    `odh-konflux-central`. Keep separate
    `deploy-module`, `core-tck`, and `shift-left` tasks.
 4. Ensure deploy installs the controller package and applies `instance.yaml`
-   when supplied, the core TCK checks that existing instance without owning its
-   lifecycle, and cleanup runs operand/module teardown before HCP reclamation.
-   Follow the [instance readiness checks](references/shared-pipeline.md#step-3--run-the-generic-core-tck)
+   when supplied, and the core TCK checks that existing instance without owning
+   its lifecycle. Follow the
+   [instance readiness checks](references/shared-pipeline.md#step-3--run-the-generic-core-tck)
    when rendering the core TCK.
 5. Configure the shift-left image, command, fixture, credentials, and JUnit
    contract.
-6. Validate the PipelineRun with Tekton admission. Pin its path and commit in
+6. Gate the rollout capture and must-gather on the pipeline result, not on the
+   module deployment alone: run them whenever `$(tasks.status)` is `Failed`, so
+   a failing deploy, core TCK, shift-left run, readiness wait, operand setup,
+   or any other post-provisioning task still produces a report. Do not include
+   `Completed`; that value is a skipped optional task on an otherwise green
+   run. Follow the
+   [reporting gates](references/shared-pipeline.md#reporting-gates).
+7. Validate the PipelineRun with Tekton admission. Pin its path and commit in
    the module ITS and verify the parameter mapping.
-7. Keep the ITS optional until both suites, artifact reporting, and cleanup pass.
+8. Keep the ITS optional until both suites, artifact reporting, and cleanup pass.
 
 Do not edit or publish shared GitOps resources without explicit approval.
 
@@ -277,6 +284,8 @@ Common pitfalls include:
 - retained PVCs causing immutable-spec failures on fixed-name reruns;
 - finalizers blocking cleanup after the child controller is gone;
 - test images assuming a full product installation or external services;
+- reporting gated on the module deployment only, so a core TCK or shift-left
+  failure leaves no rollout or must-gather evidence;
 - mutable or architecture-specific image digests being mistaken for index
   digests;
 - parent-handler image keys differing from generated definition keys;

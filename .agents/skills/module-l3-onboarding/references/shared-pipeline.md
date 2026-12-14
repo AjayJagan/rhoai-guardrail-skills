@@ -53,7 +53,7 @@ Verify the mapping before publishing either resource.
 | `deploy-module` | Definition, nudge file, related-image contract, operator image, pull secret, optional `instance.yaml` | Running controller, handshake ConfigMap, and module instance when supplied | Preserve failure and enter cleanup/reporting |
 | `core-tck` | Running module and the deployed instance, approved platform version | Generic TCK JUnit and diagnostics without owning instance cleanup | Shift-left must not run unless the base TCK passes |
 | `shift-left` | Live module instance created by deploy, operand state, kubeconfig, test image, command, credentials | Functional-test JUnit at the configured path | Fail the check if configured image or report is missing |
-| `collect-and-reclaim` | Reports, diagnostics, current PipelineRun UID, HCP claim | Published artifacts, ordered cleanup, owned claim reclaimed | Never reclaim an unowned claim |
+| `collect-and-reclaim` | Reports, diagnostics, current PipelineRun UID, HCP claim, per-task statuses | Published artifacts, ordered cleanup, owned claim reclaimed | Report every post-provisioning failure, not only a failed deploy; never reclaim an unowned claim |
 | `report-without-hcp` | Trusted PR metadata and preparation status | Failure status and available preparation diagnostics | Must not require kubeconfig or cluster state |
 
 Keep HCP profile, service account, registry credentials, artifact handling, and
@@ -242,6 +242,39 @@ expect a full product installation rather than only the selected module.
   `computeResources` for collection, test, or publishing steps when tenant
   defaults do not bound them. Size overrides from pilot usage.
 
+### Reporting gates
+
+`collect-reclaim-and-report` is already guarded on
+`$(tasks.provision-hcp.status) in [Succeeded]`, so it and its reporter steps
+only run when a cluster exists. Inside that task, gate each collector on the
+pipeline result, never on one task:
+
+- Run the rollout capture and must-gather when `$(tasks.status)` is `Failed`:
+  bind a `pipeline-status` parameter to `$(tasks.status)` and start each
+  collector step with `[[ "$PIPELINE_STATUS" == Failed ]] || exit 0`.
+- Do not widen the guard to `Completed`. That value means every task finished
+  without failing but at least one was skipped by a `when` guard, which is
+  exactly how an unconfigured optional suite such as shift-left looks on a
+  green run. Widening the guard would run a full capture on every successful
+  pipeline of a module that has no shift-left suite.
+- Do not gate on `$(tasks.deploy-module.status)` alone. A successful deploy
+  followed by a failing core TCK, shift-left run, readiness wait, operand
+  setup, or any other task after provisioning must still be reported.
+- A task that never started because an earlier task failed needs no separate
+  check: the failed task makes the aggregate `Failed`, so the guard still fires
+  when the module was not deployed or the core TCK never ran.
+- `$(tasks.status)` is available only in `finally`. It aggregates the `tasks`
+  section (`Succeeded`, `Failed`, `Completed`, `None`) and ignores `finally`
+  tasks. `Succeeded` is the only fully green value; `None` means no task ran.
+- Pass the per-task statuses the reporters mention (`deploy-module`,
+  `core-tck`, `shift-left`) as parameters, declare them in the TaskSpec, and
+  log them beside the aggregate so the log names the task that broke. A task
+  skipped by `when` reports `None`.
+- Keep each reporter `onError: continue` and bound it with a step timeout.
+- Check that the module Deployment exists before describing it. A failure
+  before deploy creates nothing, so say so explicitly instead of exiting
+  silently.
+
 Before cleanup, read `core-tck/results.json` from the reports workspace when
 present. Log the case name, ID, and message for each failed or errored check.
 Limit the output to 25 lines and 400 characters per message. Keep the JUnit
@@ -327,6 +360,11 @@ Before enabling an ITS, verify:
   disappears after completion or pruning;
 - HCP reclamation checks claim ownership and handles a failed provisioning
   task that already created a claim;
+- every failure after HCP provisioning triggers the rollout capture and
+  must-gather, including failures in core TCK, shift-left, readiness waits, or
+  operand setup—not only a failed `deploy-module`;
+- a green run, and a run whose only "loss" is a task skipped by `when`, starts
+  neither the rollout capture nor must-gather;
 - the early-failure reporting path works without HCP.
 
 ## Limitations
