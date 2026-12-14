@@ -278,6 +278,9 @@ pipeline result, never on one task:
   `core-tck`, `shift-left`) as parameters, declare them in the TaskSpec, and
   log them beside the aggregate so the log names the task that broke. A task
   skipped by `when` reports `None`.
+  For a core-only render, keep the `shift-left` task and leave its image
+  empty so its `when` condition skips it. If the render omits the task, set
+  `shift-left-status` to the literal `"None"` to avoid a dangling Tekton reference.
 - Keep each reporter `onError: continue` and bound it with a step timeout.
 - Check that the module Deployment exists before describing it. A failure
   before deploy creates nothing, so say so explicitly instead of exiting

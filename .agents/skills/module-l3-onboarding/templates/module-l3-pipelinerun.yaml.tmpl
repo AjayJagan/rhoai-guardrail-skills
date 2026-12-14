@@ -509,6 +509,8 @@ spec:
             value: $(tasks.core-tck.status)
           - name: shift-left-status
             value: $(tasks.shift-left.status)
+          - name: module-namespace
+            value: $(params.module-namespace)
         workspaces:
           - *report-workspace
           - name: diagnostics
@@ -524,6 +526,7 @@ spec:
             - name: deploy-status
             - name: core-tck-status
             - name: shift-left-status
+            - name: module-namespace
           workspaces:
             - name: test-reports
               readOnly: true
@@ -574,8 +577,10 @@ spec:
                   echo "OpenShift capture exceeds 200 MiB. Saving the collector log."
                   rm -rf -- "$DIAGNOSTICS_DIR/openshift"
                 fi
-            # Keep namespaced diagnostics and failed core TCK check IDs in the
-            # report. Publish artifacts before reclaiming the owned claim.
+            # Insert rollout capture gated on pipeline-status=Failed. Use
+            # module-namespace and report a missing Deployment. See
+            # references/shared-pipeline.md#cluster-side-capture.
+            # Stage failed core TCK checks and publish before teardown and reclaim.
             - __PLACEHOLDER_REPORT_AND_RECLAIM_STEPS__
       - name: reclaim-after-provision-failure
         when:
