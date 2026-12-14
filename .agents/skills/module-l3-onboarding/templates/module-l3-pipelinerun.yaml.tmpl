@@ -378,6 +378,15 @@ spec:
           - &pipeline-status
             name: pipeline-status
             value: $(tasks.status)
+          # Reporter steps gate on pipeline-status, never on deploy-status
+          # alone, so a failing core TCK or shift-left run is still reported.
+          # Declare these parameters in the TaskSpec below.
+          - name: deploy-status
+            value: $(tasks.deploy-module.status)
+          - name: core-tck-status
+            value: $(tasks.core-tck.status)
+          - name: shift-left-status
+            value: $(tasks.shift-left.status)
         workspaces:
           - *report-workspace
           - name: diagnostics
@@ -387,6 +396,12 @@ spec:
         # Pass module-namespace to any namespace-scoped collector.
         # Log failed core TCK check IDs and messages from reports/core-tck/results.json.
         # Publish before reclaiming the owned claim.
+        # Gate the rollout capture and must-gather on pipeline-status: run them
+        # when $(tasks.status) is Failed, never on deploy-status alone and never
+        # on Completed (a skip such as an unconfigured shift-left). Log the
+        # per-task statuses and treat a missing module Deployment as a reported
+        # outcome. See references/shared-pipeline.md#reporting-gates and
+        # #cluster-side-capture for what to read from the cluster.
         taskSpec: __PLACEHOLDER_COLLECT_RECLAIM_AND_REPORT_TASK_SPEC__
       - name: reclaim-after-provision-failure
         when:
