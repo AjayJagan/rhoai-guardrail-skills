@@ -275,6 +275,31 @@ pipeline result, never on one task:
   before deploy creates nothing, so say so explicitly instead of exiting
   silently.
 
+### Cluster-side capture
+
+Must-gather alone does not explain a module that never rolled out. While HCP is
+reachable, also render a bounded, namespace-scoped view derived from the
+checked-out definition:
+
+- the controller Deployment: `generation` against `observedGeneration`, replica
+  and available-replica counts, container images, `imagePullSecrets` names, and
+  `status.conditions`;
+- its ReplicaSets and the newest pods of the controller and of each operand:
+  phase, conditions, and per-container `ready`, `restartCount`, `state`, and
+  `lastState`;
+- container logs for those pods from the controller and operand containers,
+  plus `--previous` when a container restarted;
+- namespace events for objects named after the module or its controller;
+- the handshake ConfigMap the controller reads;
+- the module CR and any operand the module or its child controller creates —
+  discover them from the module definition and the module CR's owner
+  references, not only from the pipeline-supplied fixture: existence,
+  `status.phase`, and `status.conditions`, including the condition that gates
+  readiness.
+
+Keep the rendering bounded: last few pods, tail and byte limits, last events.
+Name Secrets instead of printing their data.
+
 Before cleanup, read `core-tck/results.json` from the reports workspace when
 present. Log the case name, ID, and message for each failed or errored check.
 Limit the output to 25 lines and 400 characters per message. Keep the JUnit
@@ -288,6 +313,8 @@ Preserve the first meaningful failure status while collecting:
 - OpenShift must-gather when HCP is reachable;
 - preparation and validation logs;
 - the private artifact reference after upload.
+
+### Teardown order
 
 Cleanup must follow ownership and dependency order:
 
@@ -363,6 +390,9 @@ Before enabling an ITS, verify:
 - every failure after HCP provisioning triggers the rollout capture and
   must-gather, including failures in core TCK, shift-left, readiness waits, or
   operand setup—not only a failed `deploy-module`;
+- the cluster-side capture covers controller Deployment state, the module CR and
+  operand conditions, pod and previous-container logs, and events; it names
+  Secret payloads rather than printing them and stays within the finally budget;
 - a green run, and a run whose only "loss" is a task skipped by `when`, starts
   neither the rollout capture nor must-gather;
 - the early-failure reporting path works without HCP.

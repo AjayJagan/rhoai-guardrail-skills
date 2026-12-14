@@ -400,7 +400,8 @@ spec:
         # when $(tasks.status) is Failed, never on deploy-status alone and never
         # on Completed (a skip such as an unconfigured shift-left). Log the
         # per-task statuses and treat a missing module Deployment as a reported
-        # outcome. See references/shared-pipeline.md#reporting-gates.
+        # outcome. See references/shared-pipeline.md#reporting-gates and
+        # #cluster-side-capture for what to read from the cluster.
         taskSpec: __PLACEHOLDER_COLLECT_RECLAIM_AND_REPORT_TASK_SPEC__
       - name: reclaim-after-provision-failure
         when:

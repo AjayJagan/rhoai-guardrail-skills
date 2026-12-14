@@ -258,8 +258,10 @@ Only after Stage 1 and runtime rehearsal pass:
    a failing deploy, core TCK, shift-left run, readiness wait, operand setup,
    or any other post-provisioning task still produces a report. Do not include
    `Completed`; that value is a skipped optional task on an otherwise green
-   run. Follow the
-   [reporting gates](references/shared-pipeline.md#reporting-gates).
+   run. Collect and publish before teardown, then clean up in dependency order:
+   operands and test data, module instance and Deployment, HCP claim. Follow the
+   [reporting gates](references/shared-pipeline.md#reporting-gates) and the
+   [teardown order](references/shared-pipeline.md#teardown-order).
 7. Validate the PipelineRun with Tekton admission. Pin its path and commit in
    the module ITS and verify the parameter mapping.
 8. Keep the ITS optional until both suites, artifact reporting, and cleanup pass.
