@@ -158,6 +158,30 @@ operand, keep operand setup as a separate task. Do not claim deployment success
 until the controller, handshake ConfigMap, and supplied module instance have
 been verified.
 
+### Controller image binding
+
+Choose the binding during discovery from the reviewed definition and rendered
+Deployment. In both modes, require a verified Snapshot digest and match
+`related-images.yaml` against `spec.relatedImages`.
+
+- **Related-image key.** Have `prepare` emit the controller key as
+  `operator-image-key`. Require the declared self-reference in the nudge map
+  and resolve it to the Snapshot digest. Verify the Deployment's container
+  image and injected environment value against that digest before TCK.
+- **Direct controller image.** Have `prepare` emit an empty
+  `operator-image-key` after verifying that the controller image is a literal
+  field and can be set directly. No controller nudge entry is required.
+  Render `deploy-module` to set
+  `spec.controller.deployment.container.image` to the Snapshot digest in the
+  per-run checkout using a YAML-aware edit. Preserve the definition's location
+  for relative manifest paths. Deploy and core TCK must use that same runtime
+  definition. Verify the live Deployment image against the digest before TCK.
+
+Keep resolving all declared operand keys to digest pins in both modes. With
+no declared related images, the nudge map may be an empty object. If the
+controller binding cannot be verified, stop before provisioning. Set
+`reflective-child-targets` for child Deployments that reuse the candidate image.
+
 ## Step 3 — Run the generic core TCK
 
 When deploy applies a fixture, set `module-fixture-path` and use the
@@ -270,6 +294,9 @@ pipeline result, never on one task:
   `core-tck`, `shift-left`) as parameters, declare them in the TaskSpec, and
   log them beside the aggregate so the log names the task that broke. A task
   skipped by `when` reports `None`.
+  For a core-only render, keep the `shift-left` task and leave its image
+  empty so its `when` condition skips it. If the render omits the task, set
+  `shift-left-status` to the literal `"None"` to avoid a dangling Tekton reference.
 - Keep each reporter `onError: continue` and bound it with a step timeout.
 - Check that the module Deployment exists before describing it. A failure
   before deploy creates nothing, so say so explicitly instead of exiting
@@ -392,7 +419,7 @@ Before enabling an ITS, verify:
   operand setup—not only a failed `deploy-module`;
 - the cluster-side capture covers controller Deployment state, the module CR and
   operand conditions, pod and previous-container logs, and events; it names
-  Secret payloads rather than printing them and stays within the finally budget;
+  Secrets without printing their payloads and stays within the finally budget;
 - a green run, and a run whose only "loss" is a task skipped by `when`, starts
   neither the rollout capture nor must-gather;
 - the early-failure reporting path works without HCP.

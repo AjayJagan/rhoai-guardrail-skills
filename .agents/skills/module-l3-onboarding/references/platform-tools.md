@@ -110,8 +110,10 @@ can fail when that contract is missing or incomplete.
 2. Confirm each key against the rendered controller Deployment.
 3. Remove duplicates.
 4. Decide explicitly how optional and product-specific keys are handled.
-5. Keep the candidate controller image separate when it is supplied by the
-   Snapshot rather than the nudge map.
+5. For a controller bound through a related-image key, declare that key and
+   seed its nudge value as a quoted self-reference such as
+   `"{{RELATED_IMAGE_CONTROLLER}}"`. For a direct controller image, keep
+   the controller out of the related-image contract.
 6. Write names only:
 
    ```yaml
@@ -149,7 +151,9 @@ those references are approved. The script uses Skopeo to resolve each missing
 key's exact tag or digest and reports the source reference and resulting pin.
 
 If a key is still missing, get its digest from approved release inputs.
-The script creates the file only when every expected key has a pin. Check
+With `--snapshot-image-key <controller-key>`, the seed script writes the
+self-reference for that declared key. All other keys require a digest pin.
+The seed is JSON-compatible YAML so the pipeline can read it with `jq`. Check
 pullability in the intended registry, then run the Step 4 checks. Konflux
 nudges maintain the file after the initial seed.
 
@@ -181,8 +185,9 @@ Review the generated definition before continuing:
 
 - its definition name matches the controller's handshake ConfigMap naming and
   read path;
-- the controller image is a complete `{{RELATED_IMAGE_...}}` token when the
-  candidate operator image is supplied separately;
+- the controller image is a complete `{{RELATED_IMAGE_...}}` token for the
+  related-image binding, or a literal field that can be set to the Snapshot
+  digest in the per-run definition for the direct binding;
 - related-image names match the reviewed parent-handler contract;
 - `spec.deploy.imageValues` are understood as fallbacks, not as a replacement
   for nudge-driven values;
@@ -219,7 +224,8 @@ odh-platform-tools module lint \
   --related-images-file <config-dir>/related-images.yaml
 ```
 
-This checks that every expected related-image name has a nonempty nudge entry.
+When the source nudge contains a self-reference, lint the generated resolved
+nudge file. Every active related-image key must have a real digest by then.
 If only one image file is supplied, Platform Tools continues linting and reports
 that image checking was skipped. That behavior is useful for partial local
 work, but an active L3 gate must provide both files.
