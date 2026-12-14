@@ -158,13 +158,29 @@ operand, keep operand setup as a separate task. Do not claim deployment success
 until the controller, handshake ConfigMap, and supplied module instance have
 been verified.
 
-Use `resolve-related-images` after Snapshot preparation and before HCP
-provisioning. Verify that the names list matches the module definition’s
-`spec.relatedImages`. Require the declared controller self-reference in the
-checked-in nudge map. Replace it with the verified Snapshot pullspec and validate every
-declared value. Deploy and core TCK use the resulting runtime files. Before
-TCK, verify the parent image and its injected environment value. Set
-`reflective-child-targets` for any child Deployments that reuse that image.
+### Controller image binding
+
+Choose the binding during discovery from the reviewed definition and rendered
+Deployment. In both modes, require a verified Snapshot digest and match
+`related-images.yaml` against `spec.relatedImages`.
+
+- **Related-image key.** Have `prepare` emit the controller key as
+  `operator-image-key`. Require the declared self-reference in the nudge map
+  and resolve it to the Snapshot digest. Verify the Deployment's container
+  image and injected environment value against that digest before TCK.
+- **Direct controller image.** Have `prepare` emit an empty
+  `operator-image-key` after verifying that the controller image is a literal
+  field and can be set directly. No controller nudge entry is required.
+  Render `deploy-module` to set
+  `spec.controller.deployment.container.image` to the Snapshot digest in the
+  per-run checkout using a YAML-aware edit. Preserve the definition's location
+  for relative manifest paths. Deploy and core TCK must use that same runtime
+  definition. Verify the live Deployment image against the digest before TCK.
+
+Keep resolving all declared operand keys to digest pins in both modes. With
+no declared related images, the nudge map may be an empty object. If the
+controller binding cannot be verified, stop before provisioning. Set
+`reflective-child-targets` for child Deployments that reuse the candidate image.
 
 ## Step 3 — Run the generic core TCK
 

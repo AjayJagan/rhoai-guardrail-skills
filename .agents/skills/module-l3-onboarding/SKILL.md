@@ -19,7 +19,7 @@ Konflux/GitOps activation.
   generation, rendering, schema validation, image-source validation, and
   `module lint` do not prove runtime behavior.
 - **Do not guess.** Stop and ask when the module GVK, singleton name, controller
-  image key, Component, target branch, platform version, config directory,
+  image binding, Component, target branch, platform version, config directory,
   image digest, shift-left command, credentials, or cleanup owner is unresolved.
 - **No placeholders in rendered manifests.** Resolve every PipelineRun and ITS
   field and TaskSpec. If an input is missing, report the blocker, ask for user input.
@@ -112,10 +112,13 @@ Create `<config-dir>/related-images.yaml` before generation:
    handler and confirm them against the rendered controller Deployment.
 2. Remove duplicates and decide explicitly how optional/product-specific keys
    are handled.
-3. Declare the controller image key when it is injected as an environment
-   variable. Seed its nudge entry as a self-reference such as `"{{RELATED_IMAGE_CONTROLLER}}"`.
-   Before deployment, replace that marker with the exact candidate Snapshot
-   digest in the generated runtime files.
+3. Choose the controller image binding from the reviewed module definition.
+   For a controller related-image key injected into the Deployment, declare the
+   key and seed a nudge self-reference such as `"{{RELATED_IMAGE_CONTROLLER}}"`.
+   For a direct controller image, leave the key empty and apply the verified
+   Snapshot digest to the per-run module definition. Follow the
+   [controller image binding](references/shared-pipeline.md#controller-image-binding)
+   checks before deployment.
 4. Write names only—never values—in this file:
 
    ```yaml

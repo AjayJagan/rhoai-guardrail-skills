@@ -110,8 +110,10 @@ can fail when that contract is missing or incomplete.
 2. Confirm each key against the rendered controller Deployment.
 3. Remove duplicates.
 4. Decide explicitly how optional and product-specific keys are handled.
-5. Declare the Snapshot-supplied controller key and seed its nudge value
-   as a quoted self-reference, for example `"{{RELATED_IMAGE_CONTROLLER}}"`.
+5. For a controller bound through a related-image key, declare that key and
+   seed its nudge value as a quoted self-reference such as
+   `"{{RELATED_IMAGE_CONTROLLER}}"`. For a direct controller image, keep
+   the controller out of the related-image contract.
 6. Write names only:
 
    ```yaml
@@ -183,8 +185,9 @@ Review the generated definition before continuing:
 
 - its definition name matches the controller's handshake ConfigMap naming and
   read path;
-- the controller image is a complete `{{RELATED_IMAGE_...}}` token when the
-  candidate operator image is supplied separately;
+- the controller image is a complete `{{RELATED_IMAGE_...}}` token for the
+  related-image binding, or a literal field that can be set to the Snapshot
+  digest in the per-run definition for the direct binding;
 - related-image names match the reviewed parent-handler contract;
 - `spec.deploy.imageValues` are understood as fallbacks, not as a replacement
   for nudge-driven values;

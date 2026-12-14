@@ -114,8 +114,10 @@ spec:
         workspaces:
           - name: source
             workspace: source
-        # Validate PR metadata, check out repo/, create reports/, and return
-        # run-l3, operator-image, and operator-image-key from the Snapshot.
+        # Validate PR metadata, check out repo/, and create reports/.
+        # Emit run-l3 and the verified Snapshot operator-image. Emit the
+        # controller related-image key from the reviewed definition, or an
+        # empty operator-image-key for a verified direct controller override.
         taskSpec: __PLACEHOLDER_PREPARE_TASK_SPEC__
       - name: resolve-related-images
         when: &eligible-pr
@@ -168,7 +170,7 @@ spec:
               script: |
                 #!/usr/bin/env bash
                 set -euo pipefail
-                [[ "$OPERATOR_IMAGE_KEY" =~ ^RELATED_IMAGE_[A-Z0-9_]+$ ]]
+                [[ -z "$OPERATOR_IMAGE_KEY" || "$OPERATOR_IMAGE_KEY" =~ ^RELATED_IMAGE_[A-Z0-9_]+$ ]]
                 names=$(awk '$1 == "-" && $2 == "name:" {print $3}' "$IMAGE_NAMES" | jq -Rn '[inputs]')
                 definition_names=$(awk '
                   /^  relatedImages:[[:space:]]*($|#)/ { related = 1; next }
@@ -180,9 +182,10 @@ spec:
                   def pinned: type == "string" and test("^[^[:space:]@]+@sha256:[a-f0-9]{64}$");
                   if ($names | length != (unique | length)) then error("Duplicate related-image name")
                   elif ($names | sort) != ($definition_names | sort) then error("related-images.yaml names must match module.yaml spec.relatedImages")
-                  elif ($names | index($key)) == null then error("Snapshot image key is missing from the related-image list")
                   elif ($image | pinned | not) then error("Snapshot image must be digest-pinned")
                   elif type != "object" then error("Nudge input must be an image mapping")
+                  elif $key == "" then .
+                  elif ($names | index($key)) == null then error("Snapshot image key is missing from the related-image list")
                   elif .[$key] != ("{{" + $key + "}}") then error("Nudge file must declare the Snapshot image key as a self-reference")
                   else .[$key] = $image
                   end
@@ -259,7 +262,10 @@ spec:
             workspace: source
         # Deploy with the approved Platform Tools image, the declared image names,
         # and .resolved-nudge.json from resolve-related-images. Apply the fixture
-        # when configured. Supply any reflective children through the
+        # when configured. For an empty operator-image-key, set the verified
+        # Snapshot digest on spec.controller.deployment.container.image in the
+        # per-run module definition used by deploy and core TCK.
+        # Supply any reflective children through the
         # reflective-child-targets parameter for verification before core TCK.
         taskSpec: __PLACEHOLDER_DEPLOY_MODULE_TASK_SPEC__
       - name: core-tck
@@ -381,9 +387,13 @@ spec:
                 parent_spec=$(oc --request-timeout=8s -n "$MODULE_NAMESPACE" get deployment "$parent" -o json)
                 parent_container=$(jq -ce --arg name "$container" '.spec.template.spec.containers[] | select(.name == $name)' <<< "$parent_spec")
                 parent_image=$(jq -er '.image' <<< "$parent_container")
-                parent_env=$(jq -er --arg key "$OPERATOR_IMAGE_KEY" '.env[]? | select(.name == $key) | .value' <<< "$parent_container")
-                printf 'Snapshot: %s\nParent image: %s\nParent env: %s\n' "$OPERATOR_IMAGE" "$parent_image" "$parent_env"
-                [[ "$parent_image" == "$OPERATOR_IMAGE" && "$parent_env" == "$OPERATOR_IMAGE" ]]
+                printf 'Snapshot: %s\nParent image: %s\n' "$OPERATOR_IMAGE" "$parent_image"
+                [[ "$parent_image" == "$OPERATOR_IMAGE" ]]
+                if [[ -n "$OPERATOR_IMAGE_KEY" ]]; then
+                  parent_env=$(jq -er --arg key "$OPERATOR_IMAGE_KEY" '.env[]? | select(.name == $key) | .value' <<< "$parent_container")
+                  printf 'Parent env: %s\n' "$parent_env"
+                  [[ "$parent_env" == "$OPERATOR_IMAGE" ]]
+                fi
 
                 targets=$(jq -er '
                   if type == "array" and all(.[]; [.namespace, .deployment, .container] |
