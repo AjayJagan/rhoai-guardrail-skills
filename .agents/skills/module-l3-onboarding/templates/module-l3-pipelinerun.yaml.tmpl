@@ -445,7 +445,7 @@ spec:
                   --diagnostics-dir "$REPORT_DIR/diagnostics" \
                   --junit-output "$REPORT_DIR/junit.xml" \
                   --timeout 5m \
-                  --output json > "$REPORT_DIR/results.json"
+                  --output json | tee "$REPORT_DIR/results.json"
       - name: shift-left
         runAfter: [core-tck]
         # Set a task timeout from the suite and HCP lease before enabling.
