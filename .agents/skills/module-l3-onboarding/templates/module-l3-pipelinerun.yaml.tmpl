@@ -503,6 +503,12 @@ spec:
           - &pipeline-status
             name: pipeline-status
             value: $(tasks.status)
+          - name: deploy-status
+            value: $(tasks.deploy-module.status)
+          - name: core-tck-status
+            value: $(tasks.core-tck.status)
+          - name: shift-left-status
+            value: $(tasks.shift-left.status)
         workspaces:
           - *report-workspace
           - name: diagnostics
@@ -515,6 +521,9 @@ spec:
             - name: owner-uid
             - name: SNAPSHOT
             - name: pipeline-status
+            - name: deploy-status
+            - name: core-tck-status
+            - name: shift-left-status
           workspaces:
             - name: test-reports
               readOnly: true
@@ -535,6 +544,12 @@ spec:
                   value: $(params.pipeline-status)
                 - name: DIAGNOSTICS_DIR
                   value: $(workspaces.diagnostics.path)
+                - name: DEPLOY_STATUS
+                  value: $(params.deploy-status)
+                - name: CORE_TCK_STATUS
+                  value: $(params.core-tck-status)
+                - name: SHIFT_LEFT_STATUS
+                  value: $(params.shift-left-status)
               volumeMounts:
                 - name: hcp-credentials
                   mountPath: /hcp
@@ -543,6 +558,8 @@ spec:
                 #!/usr/bin/env bash
                 set -euo pipefail
                 [[ "$PIPELINE_STATUS" == Failed ]] || exit 0
+                printf 'L3 failed (deploy=%s, core TCK=%s, shift-left=%s)\n' \
+                  "$DEPLOY_STATUS" "$CORE_TCK_STATUS" "$SHIFT_LEFT_STATUS"
                 if [[ ! -s "$KUBECONFIG" ]]; then
                   echo "HCP credentials unavailable; see the failing task logs."
                   exit 0
